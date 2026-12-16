@@ -219,6 +219,7 @@ input {
 }
 
 .challenge-card {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -228,6 +229,31 @@ input {
   border: 1px solid rgba(88, 101, 242, 0.35);
   cursor: pointer;
   transition: transform 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.challenge-cancel-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: rgba(17, 18, 20, 0.78);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.challenge-cancel-btn:hover {
+  background: var(--danger);
+  color: #fff;
+  border-color: transparent;
 }
 
 .challenge-card:hover {

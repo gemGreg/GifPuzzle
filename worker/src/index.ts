@@ -45,6 +45,8 @@ interface GifItem {
   height: number;
 }
 
+const CHALLENGE_DURATION_MS = 24 * 60 * 60 * 1000;
+
 interface StoredPuzzle {
   id: string;
   klipyId: string;
@@ -58,6 +60,8 @@ interface StoredPuzzle {
   channelId: string | null;
   chatMessageId: string | null;
   isPublished: boolean;
+  isClosed: boolean;
+  expiresAt: number | null;
   createdById: string;
   createdByName: string;
   createdAt: number;
@@ -94,6 +98,8 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
         channel_id TEXT,
         chat_message_id TEXT,
         is_published INTEGER NOT NULL DEFAULT 0,
+        is_closed INTEGER NOT NULL DEFAULT 0,
+        expires_at INTEGER,
         created_by_id TEXT NOT NULL,
         created_by_name TEXT NOT NULL,
         created_at INTEGER NOT NULL
@@ -123,6 +129,8 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
     'ALTER TABLE puzzles ADD COLUMN chat_message_id TEXT',
     'ALTER TABLE puzzles ADD COLUMN thumb_url TEXT',
     'ALTER TABLE puzzles ADD COLUMN is_published INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE puzzles ADD COLUMN is_closed INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE puzzles ADD COLUMN expires_at INTEGER',
     'CREATE INDEX IF NOT EXISTS idx_puzzles_channel_created ON puzzles(channel_id, created_at DESC)',
   ]) {
     try {
@@ -463,6 +471,8 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     channelId: body.channelId ? body.channelId.slice(0, 64) : null,
     chatMessageId: null,
     isPublished: false,
+    isClosed: false,
+    expiresAt: null,
     createdById: (body.createdById || 'guest').slice(0, 64),
     createdByName: (body.createdByName || 'Guest').slice(0, 64),
     createdAt: now,
@@ -473,8 +483,9 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     await env.DB.prepare(
       `INSERT INTO puzzles (
         id, klipy_id, title, media_url, preview_url, thumb_url,
-        width, height, seed, channel_id, chat_message_id, is_published, created_by_id, created_by_name, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        width, height, seed, channel_id, chat_message_id, is_published, is_closed, expires_at,
+        created_by_id, created_by_name, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         puzzle.id,
@@ -489,6 +500,8 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
         puzzle.channelId,
         puzzle.chatMessageId,
         0,
+        0,
+        null,
         puzzle.createdById,
         puzzle.createdByName,
         puzzle.createdAt
@@ -523,9 +536,16 @@ async function fetchScores(env: Env, puzzleId: string): Promise<StoredScore[]> {
 }
 
 async function handleGetChannelPuzzles(env: Env, channelId: string): Promise<Response> {
+  const now = Date.now();
   if (!env.DB) {
     const items = [...memoryPuzzles.values()]
-      .filter((p) => p.channelId === channelId && p.isPublished)
+      .filter(
+        (p) =>
+          p.channelId === channelId &&
+          p.isPublished &&
+          !p.isClosed &&
+          (p.expiresAt === null || p.expiresAt > now)
+      )
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, 8)
       .map((p) => {
@@ -552,6 +572,8 @@ async function handleGetChannelPuzzles(env: Env, channelId: string): Promise<Res
        p.height,
        p.seed,
        p.channel_id AS channelId,
+       p.is_closed AS isClosed,
+       p.expires_at AS expiresAt,
        p.created_by_id AS createdById,
        p.created_by_name AS createdByName,
        p.created_at AS createdAt,
@@ -559,11 +581,14 @@ async function handleGetChannelPuzzles(env: Env, channelId: string): Promise<Res
        (SELECT s.time_ms FROM scores s WHERE s.puzzle_id = p.id ORDER BY s.time_ms ASC LIMIT 1) AS bestTimeMs,
        (SELECT s.username FROM scores s WHERE s.puzzle_id = p.id ORDER BY s.time_ms ASC LIMIT 1) AS bestUsername
      FROM puzzles p
-     WHERE p.channel_id = ? AND (p.is_published = 1 OR p.chat_message_id IS NOT NULL)
+     WHERE p.channel_id = ?
+       AND p.is_published = 1
+       AND COALESCE(p.is_closed, 0) = 0
+       AND (p.expires_at IS NULL OR p.expires_at > ?)
      ORDER BY p.created_at DESC
      LIMIT 8`
   )
-    .bind(channelId)
+    .bind(channelId, now)
     .all();
 
   return jsonResponse({ items: results ?? [] });
@@ -583,6 +608,7 @@ async function handleGetPuzzle(env: Env, puzzleId: string): Promise<Response> {
             preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
             width, height, seed,
             channel_id AS channelId, chat_message_id AS chatMessageId,
+            is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
             created_by_id AS createdById, created_by_name AS createdByName,
             created_at AS createdAt
      FROM puzzles
@@ -606,10 +632,26 @@ function formatDiscordTime(ms: number): string {
   return mins > 0 ? `${mins}:${secs}` : `${secs}s`;
 }
 
+function formatRemainingTime(expiresAt: number | null): string {
+  if (!expiresAt) return '24h left';
+  const diff = expiresAt - Date.now();
+  if (diff <= 0) return 'Ended';
+  const hours = Math.floor(diff / (60 * 60 * 1000));
+  if (hours >= 1) return `${hours}h left`;
+  const mins = Math.max(1, Math.ceil(diff / (60 * 1000)));
+  return `${mins}m left`;
+}
+
+function isChallengeEnded(puzzle: StoredPuzzle): boolean {
+  if (Boolean(puzzle.isClosed)) return true;
+  if (puzzle.expiresAt && puzzle.expiresAt <= Date.now()) return true;
+  return false;
+}
+
 /**
  * Wordle-style live Discord scoreboard:
  * - If this puzzle already has a bot message in the channel, edits it in place (PATCH)
- *   to add/update the player's rank.
+ *   to add/update the player's rank or mark it as ended.
  * - Otherwise posts a new embed (POST) with the GIF thumbnail and stores chat_message_id.
  */
 async function syncDiscordChannelScoreboard(
@@ -623,7 +665,8 @@ async function syncDiscordChannelScoreboard(
     return false;
   }
 
-  const medals = ['🥇', '🥈', '🥉'];
+  const ended = isChallengeEnded(puzzle);
+  const medals = ended ? ['👑', '🥈', '🥉'] : ['🥇', '🥈', '🥉'];
   const lines = scores.slice(0, 10).map((s, idx) => {
     const prefix = medals[idx] ?? `**#${idx + 1}**`;
     return `${prefix} **${s.username}** — \`${formatDiscordTime(s.timeMs)}\``;
@@ -631,13 +674,20 @@ async function syncDiscordChannelScoreboard(
   if (scores.length > 10) {
     lines.push(`*…and ${scores.length - 10} more players*`);
   }
+  if (lines.length === 0) {
+    lines.push(ended ? '*Challenge ended with no scores.*' : '*Be the first to solve!*');
+  }
 
   const embed: Record<string, unknown> = {
-    title: '🧩 GIF Puzzle (24 pcs)',
+    title: ended ? '🏁 GIF Puzzle (24 pcs) — Final Results' : '🧩 GIF Puzzle (24 pcs)',
     description: lines.join('\n'),
-    color: 0x5865f2,
+    color: ended ? 0x57f287 : 0x5865f2,
     footer: {
-      text: `${scores.length} ${scores.length === 1 ? 'player' : 'players'} solved • Launch GIF Puzzle in this channel to beat #1!`,
+      text: ended
+        ? `${scores.length} ${scores.length === 1 ? 'player' : 'players'} played • Challenge ended`
+        : `${scores.length} ${scores.length === 1 ? 'player' : 'players'} solved • ⏳ ${formatRemainingTime(
+            puzzle.expiresAt
+          )} • Launch GIF Puzzle to beat #1!`,
     },
     timestamp: new Date().toISOString(),
   };
@@ -720,6 +770,10 @@ async function handleSubmitScore(
     if (!puzzle) {
       return jsonResponse({ error: 'Puzzle not found.' }, 404);
     }
+    if (isChallengeEnded(puzzle)) {
+      const scores = await fetchScores(env, puzzleId);
+      return jsonResponse({ isPersonalBest: false, rank: 0, scores, expired: true });
+    }
     const list = memoryScores.get(puzzleId) ?? [];
     const existing = list.find((s) => s.userId === body.userId);
     const isPersonalBest = !existing || timeMs < existing.timeMs;
@@ -757,7 +811,7 @@ async function handleSubmitScore(
             preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
             width, height, seed,
             channel_id AS channelId, chat_message_id AS chatMessageId,
-            is_published AS isPublished,
+            is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
             created_by_id AS createdById, created_by_name AS createdByName,
             created_at AS createdAt
      FROM puzzles WHERE id = ?`
@@ -766,6 +820,10 @@ async function handleSubmitScore(
     .first<StoredPuzzle>();
   if (!puzzle) {
     return jsonResponse({ error: 'Puzzle not found.' }, 404);
+  }
+  if (isChallengeEnded(puzzle)) {
+    const scores = await fetchScores(env, puzzleId);
+    return jsonResponse({ isPersonalBest: false, rank: 0, scores, expired: true });
   }
 
   const prev = (await env.DB.prepare(
@@ -807,14 +865,18 @@ async function handleSubmitScore(
 }
 
 async function handlePublishPuzzle(env: Env, puzzleId: string): Promise<Response> {
+  const expiresAt = Date.now() + CHALLENGE_DURATION_MS;
+
   if (!env.DB) {
     const puzzle = memoryPuzzles.get(puzzleId);
     if (!puzzle) return jsonResponse({ error: 'Puzzle not found.' }, 404);
     puzzle.isPublished = true;
+    puzzle.isClosed = false;
+    puzzle.expiresAt = puzzle.expiresAt ?? expiresAt;
     memoryPuzzles.set(puzzleId, puzzle);
     const scores = await fetchScores(env, puzzleId);
     const postedByBot = await syncDiscordChannelScoreboard(env, puzzle, scores);
-    return jsonResponse({ published: true, postedByBot });
+    return jsonResponse({ published: true, postedByBot, expiresAt: puzzle.expiresAt });
   }
 
   await ensureDbSchema(env.DB);
@@ -823,7 +885,7 @@ async function handlePublishPuzzle(env: Env, puzzleId: string): Promise<Response
             preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
             width, height, seed,
             channel_id AS channelId, chat_message_id AS chatMessageId,
-            is_published AS isPublished,
+            is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
             created_by_id AS createdById, created_by_name AS createdByName,
             created_at AS createdAt
      FROM puzzles WHERE id = ?`
@@ -835,14 +897,78 @@ async function handlePublishPuzzle(env: Env, puzzleId: string): Promise<Response
     return jsonResponse({ error: 'Puzzle not found.' }, 404);
   }
 
-  await env.DB.prepare('UPDATE puzzles SET is_published = 1 WHERE id = ?')
-    .bind(puzzleId)
+  const finalExpiresAt = puzzle.expiresAt ?? expiresAt;
+  await env.DB.prepare(
+    'UPDATE puzzles SET is_published = 1, is_closed = 0, expires_at = ? WHERE id = ?'
+  )
+    .bind(finalExpiresAt, puzzleId)
     .run();
   puzzle.isPublished = true;
+  puzzle.isClosed = false;
+  puzzle.expiresAt = finalExpiresAt;
 
   const scores = await fetchScores(env, puzzleId);
   const postedByBot = await syncDiscordChannelScoreboard(env, puzzle, scores);
-  return jsonResponse({ published: true, postedByBot });
+  return jsonResponse({ published: true, postedByBot, expiresAt: finalExpiresAt });
+}
+
+async function handleCancelPuzzle(
+  request: Request,
+  env: Env,
+  puzzleId: string
+): Promise<Response> {
+  const body = (await request.json().catch(() => null)) as { userId?: string } | null;
+  if (!body?.userId) {
+    return jsonResponse({ error: 'Missing userId.' }, 400);
+  }
+
+  if (!env.DB) {
+    const puzzle = memoryPuzzles.get(puzzleId);
+    if (!puzzle) return jsonResponse({ error: 'Puzzle not found.' }, 404);
+    if (puzzle.createdById !== body.userId) {
+      return jsonResponse({ error: 'Only the challenge author can end it.' }, 403);
+    }
+    puzzle.isClosed = true;
+    memoryPuzzles.set(puzzleId, puzzle);
+    const scores = await fetchScores(env, puzzleId);
+    if (puzzle.chatMessageId) {
+      await syncDiscordChannelScoreboard(env, puzzle, scores);
+    }
+    return jsonResponse({ closed: true });
+  }
+
+  await ensureDbSchema(env.DB);
+  const puzzle = await env.DB.prepare(
+    `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
+            preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
+            width, height, seed,
+            channel_id AS channelId, chat_message_id AS chatMessageId,
+            is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
+            created_by_id AS createdById, created_by_name AS createdByName,
+            created_at AS createdAt
+     FROM puzzles WHERE id = ?`
+  )
+    .bind(puzzleId)
+    .first<StoredPuzzle>();
+
+  if (!puzzle) {
+    return jsonResponse({ error: 'Puzzle not found.' }, 404);
+  }
+  if (puzzle.createdById !== body.userId) {
+    return jsonResponse({ error: 'Only the challenge author can end it.' }, 403);
+  }
+
+  await env.DB.prepare('UPDATE puzzles SET is_closed = 1 WHERE id = ?')
+    .bind(puzzleId)
+    .run();
+  puzzle.isClosed = true;
+
+  if (puzzle.chatMessageId) {
+    const scores = await fetchScores(env, puzzleId);
+    await syncDiscordChannelScoreboard(env, puzzle, scores);
+  }
+
+  return jsonResponse({ closed: true });
 }
 
 export default {
@@ -904,6 +1030,11 @@ export default {
       const publishMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/publish$/);
       if (publishMatch && request.method === 'POST') {
         return await handlePublishPuzzle(env, publishMatch[1]);
+      }
+
+      const cancelMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/cancel$/);
+      if (cancelMatch && request.method === 'POST') {
+        return await handleCancelPuzzle(request, env, cancelMatch[1]);
       }
 
       const scoreMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/scores$/);

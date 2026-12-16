@@ -25,6 +25,8 @@ export interface PuzzleRecord {
   height: number;
   seed: number;
   channelId?: string | null;
+  isClosed?: boolean | number;
+  expiresAt?: number | null;
   createdById: string;
   createdByName: string;
   createdAt: number;
@@ -53,4 +55,5 @@ export interface SubmitScoreResponse {
   isPersonalBest: boolean;
   rank: number;
   scores: ScoreEntry[];
+  expired?: boolean;
 }

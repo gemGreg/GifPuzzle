@@ -182,15 +182,32 @@ export async function fetchPuzzle(puzzleId: string): Promise<PuzzlePayload | nul
 
 export async function publishPuzzle(
   puzzleId: string
-): Promise<{ published: boolean; postedByBot: boolean }> {
+): Promise<{ published: boolean; postedByBot: boolean; expiresAt?: number | null }> {
   try {
     const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}/publish`, {
       method: 'POST',
     });
     if (!res.ok) return { published: false, postedByBot: false };
-    return (await res.json()) as { published: boolean; postedByBot: boolean };
+    return (await res.json()) as {
+      published: boolean;
+      postedByBot: boolean;
+      expiresAt?: number | null;
+    };
   } catch {
     return { published: false, postedByBot: false };
+  }
+}
+
+export async function cancelPuzzle(puzzleId: string, userId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId }),
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }
 

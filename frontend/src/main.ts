@@ -1,5 +1,6 @@
 import './styles.css';
 import {
+  cancelPuzzle,
   createPuzzle,
   fetchChannelChallenges,
   fetchPuzzle,
@@ -283,6 +284,16 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
   await Promise.all([loadChallenges(), loadGifs(initialQuery)]);
 }
 
+function formatTimeLeft(expiresAt?: number | null): string {
+  if (!expiresAt) return '24h left';
+  const diff = expiresAt - Date.now();
+  if (diff <= 0) return 'Ended';
+  const hours = Math.floor(diff / (60 * 60 * 1000));
+  if (hours >= 1) return `${hours}h left`;
+  const mins = Math.max(1, Math.ceil(diff / (60 * 1000)));
+  return `${mins}m left`;
+}
+
 function renderChallengeCard(
   ch: ChannelChallengeItem,
   demoUpdaters: Array<(t: number) => void>
@@ -298,10 +309,9 @@ function renderChallengeCard(
     ch.bestTimeMs !== null && ch.bestUsername
       ? `🥇 ${formatTime(ch.bestTimeMs)} • ${ch.bestUsername}`
       : 'Be the first to solve!';
-  const countText =
-    ch.playerCount === 1
-      ? '1 player solved'
-      : `${ch.playerCount} players solved`;
+  const countText = `${ch.playerCount} ${ch.playerCount === 1 ? 'player' : 'players'} • ⏳ ${formatTimeLeft(
+    ch.expiresAt
+  )}`;
 
   const meta = document.createElement('div');
   meta.className = 'challenge-meta';
@@ -312,6 +322,33 @@ function renderChallengeCard(
 
   card.appendChild(thumb);
   card.appendChild(meta);
+
+  // Author can end/cancel their own challenge directly from the card
+  if (ch.createdById === currentUser.id) {
+    const cancelBtn = document.createElement('button');
+    cancelBtn.className = 'challenge-cancel-btn';
+    cancelBtn.type = 'button';
+    cancelBtn.title = 'End / cancel your challenge';
+    cancelBtn.textContent = '✕';
+    cancelBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      cancelBtn.disabled = true;
+      const ok = await cancelPuzzle(ch.id, currentUser.id);
+      if (ok) {
+        card.remove();
+        const strip = document.getElementById('challengesStrip');
+        const section = document.getElementById('challengesSection');
+        if (strip && section && strip.children.length === 0) {
+          section.style.display = 'none';
+        }
+        showToast('Challenge ended & final results posted.');
+      } else {
+        cancelBtn.disabled = false;
+        showToast('Could not end challenge.');
+      }
+    });
+    card.appendChild(cancelBtn);
+  }
 
   card.addEventListener('click', async () => {
     card.style.opacity = '0.6';
@@ -437,7 +474,8 @@ function renderGameScreen(payload: PuzzlePayload, isJoinedChallenge: boolean): v
           result.scores,
           result.rank,
           result.isPersonalBest,
-          isJoinedChallenge
+          isJoinedChallenge,
+          Boolean(result.expired)
         );
       }, 650);
     },
@@ -565,7 +603,8 @@ function showVictoryPanel(
   scores: ScoreEntry[],
   rank: number,
   isPersonalBest: boolean,
-  isJoinedChallenge: boolean
+  isJoinedChallenge: boolean,
+  isExpired = false
 ): void {
   const stage = document.getElementById('boardStage');
   if (!stage) return;
@@ -575,7 +614,7 @@ function showVictoryPanel(
   activeEngine?.setSolvedPanelReserve(isDesktop ? 356 : 0);
 
   const formatted = formatTime(elapsedMs);
-  const medals = ['🥇', '🥈', '🥉'];
+  const medals = isExpired ? ['👑', '🥈', '🥉'] : ['🥇', '🥈', '🥉'];
 
   const rowsHtml =
     scores.length === 0
@@ -597,22 +636,26 @@ function showVictoryPanel(
           .join('');
 
   // Only show "Open Challenge in Chat" if this is a brand-new challenge created by the player
-  const openChallengeBtnHtml = isJoinedChallenge
-    ? ''
-    : '<button class="btn btn-primary" id="victoryShareBtn" style="flex:1 1 100%;">🏆 Open Challenge in Chat</button>';
+  const openChallengeBtnHtml =
+    isJoinedChallenge || isExpired
+      ? ''
+      : '<button class="btn btn-primary" id="victoryShareBtn" style="flex:1 1 100%;">🏆 Open Challenge in Chat</button>';
 
-  const cardBtnClass = isJoinedChallenge ? 'btn btn-primary' : 'btn';
+  const cardBtnClass = isJoinedChallenge || isExpired ? 'btn btn-primary' : 'btn';
+  const subStatus = isExpired
+    ? 'Challenge already ended — played for fun!'
+    : `${isPersonalBest ? 'New Personal Best • ' : ''}Rank #${rank || 1} of ${
+        scores.length || 1
+      }`;
 
   const panel = document.createElement('aside');
   panel.className = 'victory-panel';
   panel.innerHTML = `
     <div class="victory-header">
-      <h2>🎉 Puzzle Solved!</h2>
+      <h2>${isExpired ? '🏁 Puzzle Solved!' : '🎉 Puzzle Solved!'}</h2>
       <div class="solve-time-big">${formatted}</div>
       <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
-        ${isPersonalBest ? 'New Personal Best • ' : ''}Rank #${rank || 1} of ${
-    scores.length || 1
-  }
+        ${subStatus}
       </div>
     </div>
 
