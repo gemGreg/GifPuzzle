@@ -4,6 +4,7 @@ export interface Env {
   DISCORD_CLIENT_ID?: string;
   DISCORD_CLIENT_SECRET?: string;
   DISCORD_BOT_TOKEN?: string;
+  DISCORD_PUBLIC_KEY?: string;
   KLIPY_APP_KEY?: string;
 }
 
@@ -78,6 +79,7 @@ interface StoredScore {
 // Lightweight in-memory fallback when D1 database binding (DB) is not attached yet
 const memoryPuzzles = new Map<string, StoredPuzzle>();
 const memoryScores = new Map<string, StoredScore[]>();
+const memoryPendingLaunches = new Map<string, { puzzleId: string; createdAt: number }>();
 
 let dbSchemaReady = false;
 
@@ -121,6 +123,15 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
     db.prepare(`
       CREATE INDEX IF NOT EXISTS idx_scores_puzzle_time
         ON scores(puzzle_id, time_ms ASC)
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS pending_launches (
+        user_id TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
+        puzzle_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, channel_id)
+      )
     `),
   ]);
   // Migrate existing tables gracefully
@@ -698,7 +709,24 @@ async function syncDiscordChannelScoreboard(
     embed.thumbnail = { url: thumb };
   }
 
-  const payload = JSON.stringify({ embeds: [embed] });
+  // Attach a clickable "Play This GIF" button while the challenge is active
+  const components = ended
+    ? []
+    : [
+        {
+          type: 1,
+          components: [
+            {
+              type: 2,
+              style: 1,
+              label: '🧩 Play This GIF',
+              custom_id: `play_puzzle:${puzzle.id}`,
+            },
+          ],
+        },
+      ];
+
+  const payload = JSON.stringify({ embeds: [embed], components });
   const headers = {
     Authorization: `Bot ${botToken}`,
     'Content-Type': 'application/json',
@@ -971,6 +999,136 @@ async function handleCancelPuzzle(
   return jsonResponse({ closed: true });
 }
 
+function hexToUint8Array(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+async function verifyDiscordSignature(
+  request: Request,
+  rawBody: string,
+  publicKeyHex: string
+): Promise<boolean> {
+  const signatureHex = request.headers.get('X-Signature-Ed25519');
+  const timestamp = request.headers.get('X-Signature-Timestamp');
+  if (!signatureHex || !timestamp) return false;
+
+  try {
+    const publicKey = await crypto.subtle.importKey(
+      'raw',
+      hexToUint8Array(publicKeyHex),
+      { name: 'Ed25519' },
+      false,
+      ['verify']
+    );
+    const message = new TextEncoder().encode(timestamp + rawBody);
+    const signature = hexToUint8Array(signatureHex);
+    return await crypto.subtle.verify('Ed25519', publicKey, signature, message);
+  } catch {
+    return false;
+  }
+}
+
+async function handleDiscordInteraction(request: Request, env: Env): Promise<Response> {
+  const publicKey = env.DISCORD_PUBLIC_KEY?.trim();
+  if (!publicKey) {
+    return jsonResponse({ error: 'DISCORD_PUBLIC_KEY is not configured.' }, 500);
+  }
+
+  const rawBody = await request.text();
+  const isValid = await verifyDiscordSignature(request, rawBody, publicKey);
+  if (!isValid) {
+    return new Response('Invalid request signature', { status: 401 });
+  }
+
+  const interaction = JSON.parse(rawBody) as {
+    type?: number;
+    channel_id?: string;
+    member?: { user?: { id?: string } };
+    user?: { id?: string };
+    data?: { custom_id?: string };
+  };
+
+  // Type 1: PING (Discord endpoint verification)
+  if (interaction.type === 1) {
+    return jsonResponse({ type: 1 });
+  }
+
+  // Type 3: MESSAGE_COMPONENT ("Play This GIF" button click)
+  if (interaction.type === 3 && interaction.data?.custom_id?.startsWith('play_puzzle:')) {
+    const puzzleId = interaction.data.custom_id.slice('play_puzzle:'.length);
+    const userId = interaction.member?.user?.id ?? interaction.user?.id ?? '';
+    const channelId = interaction.channel_id ?? '';
+
+    if (puzzleId && userId && channelId) {
+      const now = Date.now();
+      if (env.DB) {
+        await ensureDbSchema(env.DB);
+        await env.DB.prepare(
+          `INSERT INTO pending_launches (user_id, channel_id, puzzle_id, created_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(user_id, channel_id) DO UPDATE SET
+             puzzle_id = excluded.puzzle_id,
+             created_at = excluded.created_at`
+        )
+          .bind(userId, channelId, puzzleId, now)
+          .run();
+      } else {
+        memoryPendingLaunches.set(`${userId}:${channelId}`, { puzzleId, createdAt: now });
+      }
+    }
+
+    // Type 12: LAUNCH_ACTIVITY — directly launches GIF Puzzle inside Discord!
+    return jsonResponse({ type: 12 });
+  }
+
+  return jsonResponse({ type: 12 });
+}
+
+async function handleConsumePendingLaunch(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const userId = url.searchParams.get('userId')?.trim() ?? '';
+  const channelId = url.searchParams.get('channelId')?.trim() ?? '';
+  if (!userId || !channelId) {
+    return jsonResponse({ puzzleId: null });
+  }
+
+  const maxAgeMs = 90 * 1000;
+  const cutoff = Date.now() - maxAgeMs;
+
+  if (!env.DB) {
+    const key = `${userId}:${channelId}`;
+    const entry = memoryPendingLaunches.get(key);
+    memoryPendingLaunches.delete(key);
+    if (!entry || entry.createdAt < cutoff) {
+      return jsonResponse({ puzzleId: null });
+    }
+    return jsonResponse({ puzzleId: entry.puzzleId });
+  }
+
+  await ensureDbSchema(env.DB);
+  const row = (await env.DB.prepare(
+    'SELECT puzzle_id AS puzzleId, created_at AS createdAt FROM pending_launches WHERE user_id = ? AND channel_id = ?'
+  )
+    .bind(userId, channelId)
+    .first()) as { puzzleId: string; createdAt: number } | null;
+
+  if (row) {
+    await env.DB.prepare('DELETE FROM pending_launches WHERE user_id = ? AND channel_id = ?')
+      .bind(userId, channelId)
+      .run();
+  }
+
+  if (!row || row.createdAt < cutoff) {
+    return jsonResponse({ puzzleId: null });
+  }
+
+  return jsonResponse({ puzzleId: row.puzzleId });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === 'OPTIONS') {
@@ -991,6 +1149,14 @@ export default {
     try {
       if (path === '/api/health' && request.method === 'GET') {
         return jsonResponse({ ok: true, hasDb: Boolean(env.DB) });
+      }
+
+      if (path === '/api/interactions' && request.method === 'POST') {
+        return await handleDiscordInteraction(request, env);
+      }
+
+      if (path === '/api/pending-launch' && request.method === 'GET') {
+        return await handleConsumePendingLaunch(request, env);
       }
 
       if (path === '/api/token' && request.method === 'POST') {

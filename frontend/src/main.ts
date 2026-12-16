@@ -1,6 +1,7 @@
 import './styles.css';
 import {
   cancelPuzzle,
+  consumePendingLaunch,
   createPuzzle,
   fetchChannelChallenges,
   fetchPuzzle,
@@ -741,8 +742,11 @@ async function bootstrap(): Promise<void> {
     currentUser = user;
     currentChannelId = channelId;
 
-    if (initialPuzzleId) {
-      const payload = await fetchPuzzle(initialPuzzleId);
+    const targetPuzzleId =
+      initialPuzzleId || (await consumePendingLaunch(user.id, channelId));
+
+    if (targetPuzzleId) {
+      const payload = await fetchPuzzle(targetPuzzleId);
       if (payload) {
         renderGameScreen(payload, true);
         return;

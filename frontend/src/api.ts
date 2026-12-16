@@ -211,6 +211,25 @@ export async function cancelPuzzle(puzzleId: string, userId: string): Promise<bo
   }
 }
 
+export async function consumePendingLaunch(
+  userId: string,
+  channelId: string | null
+): Promise<string | null> {
+  if (!channelId) return null;
+  try {
+    const res = await fetch(
+      `${getApiBase()}/pending-launch?userId=${encodeURIComponent(
+        userId
+      )}&channelId=${encodeURIComponent(channelId)}`
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { puzzleId?: string | null };
+    return data.puzzleId ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function submitScore(
   puzzleId: string,
   user: UserInfo,
