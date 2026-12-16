@@ -7,3 +7,8 @@ directory = "./frontend/dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gifpuzzle-db"
+database_id = "3b5636c4-882a-4a69-8bea-e2bdf3c17030"
