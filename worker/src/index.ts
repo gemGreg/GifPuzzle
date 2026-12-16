@@ -678,12 +678,13 @@ async function syncDiscordChannelScoreboard(
 
   const ended = isChallengeEnded(puzzle);
   const medals = ended ? ['👑', '🥈', '🥉'] : ['🥇', '🥈', '🥉'];
-  const lines = scores.slice(0, 10).map((s, idx) => {
+  const topScores = scores.slice(0, 5);
+  const lines = topScores.map((s, idx) => {
     const prefix = medals[idx] ?? `**#${idx + 1}**`;
     return `${prefix} **${s.username}** — \`${formatDiscordTime(s.timeMs)}\``;
   });
-  if (scores.length > 10) {
-    lines.push(`*…and ${scores.length - 10} more players*`);
+  if (scores.length > 5) {
+    lines.push(`*…and ${scores.length - 5} more players*`);
   }
   if (lines.length === 0) {
     lines.push(ended ? '*Challenge ended with no scores.*' : '*Be the first to solve!*');
@@ -733,8 +734,26 @@ async function syncDiscordChannelScoreboard(
   };
 
   try {
-    // 1. Try editing existing scoreboard message in place
-    if (puzzle.chatMessageId) {
+    // 1. If we already have a message in this channel, check if it's still near the bottom (< 10 newer msgs)
+    let shouldRepost = false;
+    if (puzzle.chatMessageId && !ended) {
+      try {
+        const afterRes = await fetch(
+          `https://discord.com/api/v10/channels/${channelId}/messages?after=${puzzle.chatMessageId}&limit=10`,
+          { method: 'GET', headers: { Authorization: `Bot ${botToken}` } }
+        );
+        if (afterRes.ok) {
+          const newer = (await afterRes.json()) as unknown[];
+          if (Array.isArray(newer) && newer.length >= 10) {
+            shouldRepost = true;
+          }
+        }
+      } catch {
+        // Fall back to editing in place if Read Message History is unavailable
+      }
+    }
+
+    if (puzzle.chatMessageId && !shouldRepost) {
       const patchRes = await fetch(
         `https://discord.com/api/v10/channels/${channelId}/messages/${puzzle.chatMessageId}`,
         { method: 'PATCH', headers, body: payload }
@@ -744,7 +763,15 @@ async function syncDiscordChannelScoreboard(
       }
     }
 
-    // 2. Otherwise post a new scoreboard message and save its message ID
+    // If reposting at the bottom, remove the button from the older buried message
+    if (puzzle.chatMessageId && shouldRepost) {
+      fetch(
+        `https://discord.com/api/v10/channels/${channelId}/messages/${puzzle.chatMessageId}`,
+        { method: 'PATCH', headers, body: JSON.stringify({ components: [] }) }
+      ).catch(() => {});
+    }
+
+    // 2. Post a fresh scoreboard message at the bottom and save its message ID
     const postRes = await fetch(
       `https://discord.com/api/v10/channels/${channelId}/messages`,
       { method: 'POST', headers, body: payload }
@@ -825,9 +852,9 @@ async function handleSubmitScore(
     memoryScores.set(puzzleId, list);
     const scores = await fetchScores(env, puzzleId);
     const rank = scores.findIndex((s) => s.userId === body.userId) + 1;
-    // Only auto-update Discord chat if this puzzle was already opened as a Challenge!
+    // Only update/repost Discord chat when a player sets a new or improved score on a published Challenge
     const chatSynced =
-      puzzle.isPublished || Boolean(puzzle.chatMessageId)
+      isPersonalBest && (puzzle.isPublished || Boolean(puzzle.chatMessageId))
         ? await syncDiscordChannelScoreboard(env, puzzle, scores)
         : false;
     return jsonResponse({ isPersonalBest, rank, scores, chatSynced });
@@ -883,9 +910,9 @@ async function handleSubmitScore(
 
   const scores = await fetchScores(env, puzzleId);
   const rank = scores.findIndex((s) => s.userId === body.userId) + 1;
-  // Only auto-update Discord chat if this puzzle was already opened as a Challenge!
+  // Only update/repost Discord chat when a player sets a new or improved score on a published Challenge
   const chatSynced =
-    Boolean(puzzle.isPublished) || Boolean(puzzle.chatMessageId)
+    isPersonalBest && (Boolean(puzzle.isPublished) || Boolean(puzzle.chatMessageId))
       ? await syncDiscordChannelScoreboard(env, puzzle, scores)
       : false;
 

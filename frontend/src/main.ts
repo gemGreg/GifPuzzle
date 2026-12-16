@@ -649,24 +649,38 @@ function showVictoryPanel(
   const formatted = formatTime(elapsedMs);
   const medals = isExpired ? ['👑', '🥈', '🥉'] : ['🥇', '🥈', '🥉'];
 
-  const rowsHtml =
-    scores.length === 0
-      ? '<div class="empty-state" style="padding:12px;">You are the first to solve this GIF!</div>'
-      : scores
-          .map((s, idx) => {
-            const medal = medals[idx] ?? `#${idx + 1}`;
-            const isMe = s.userId === currentUser.id;
-            return `
-              <div class="leaderboard-row ${isMe ? 'me' : ''}">
-                <div class="leaderboard-left">
-                  <span>${medal}</span>
-                  <span>${escapeHtml(s.username)}</span>
-                </div>
-                <span class="leaderboard-time">${formatTime(s.timeMs)}</span>
-              </div>
-            `;
-          })
-          .join('');
+  const renderScoreRow = (s: ScoreEntry, idx: number): string => {
+    const medal = medals[idx] ?? `#${idx + 1}`;
+    const isMe = s.userId === currentUser.id;
+    return `
+      <div class="leaderboard-row ${isMe ? 'me' : ''}">
+        <div class="leaderboard-left">
+          <span>${medal}</span>
+          <span>${escapeHtml(s.username)}</span>
+        </div>
+        <span class="leaderboard-time">${formatTime(s.timeMs)}</span>
+      </div>
+    `;
+  };
+
+  let rowsHtml = '';
+  if (scores.length === 0) {
+    rowsHtml =
+      '<div class="empty-state" style="padding:12px;">You are the first to solve this GIF!</div>';
+  } else {
+    const topFive = scores.slice(0, 5);
+    const parts = topFive.map((s, idx) => renderScoreRow(s, idx));
+
+    const myIdx = scores.findIndex((s) => s.userId === currentUser.id);
+    if (myIdx >= 5) {
+      parts.push(
+        '<div style="text-align:center;color:var(--text-muted);font-size:12px;line-height:1;">⋯</div>'
+      );
+      parts.push(renderScoreRow(scores[myIdx], myIdx));
+    }
+
+    rowsHtml = parts.join('');
+  }
 
   // Only show "Open Challenge in Chat" if this is a brand-new challenge created by the player
   const openChallengeBtnHtml =
