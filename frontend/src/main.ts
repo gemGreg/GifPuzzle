@@ -782,6 +782,28 @@ function showVictoryPanel(
   });
 }
 
+let checkingPendingLaunch = false;
+
+async function checkAndOpenPendingLaunch(): Promise<boolean> {
+  if (checkingPendingLaunch || !currentUser.id || currentUser.id === 'guest') {
+    return false;
+  }
+  checkingPendingLaunch = true;
+  try {
+    const pendingId = await consumePendingLaunch(currentUser.id);
+    if (!pendingId) return false;
+    const payload = await fetchPuzzle(pendingId);
+    if (payload) {
+      renderGameScreen(payload, true);
+      return true;
+    }
+    showToast('Shared puzzle not found — pick a GIF to start a new one!');
+    return false;
+  } finally {
+    checkingPendingLaunch = false;
+  }
+}
+
 async function bootstrap(): Promise<void> {
   appEl.innerHTML = '<div class="empty-state">Connecting to Discord...</div>';
 
@@ -790,19 +812,31 @@ async function bootstrap(): Promise<void> {
     currentUser = user;
     currentChannelId = channelId;
 
-    const targetPuzzleId =
-      initialPuzzleId || (await consumePendingLaunch(user.id));
-
-    if (targetPuzzleId) {
-      const payload = await fetchPuzzle(targetPuzzleId);
+    if (initialPuzzleId) {
+      const payload = await fetchPuzzle(initialPuzzleId);
       if (payload) {
         renderGameScreen(payload, true);
-        return;
+      } else {
+        showToast('Shared puzzle not found — pick a GIF to start a new one!');
+        await renderPickerScreen();
       }
-      showToast('Shared puzzle not found — pick a GIF to start a new one!');
+    } else {
+      const openedPending = await checkAndOpenPendingLaunch();
+      if (!openedPending) {
+        await renderPickerScreen();
+      }
     }
 
-    await renderPickerScreen();
+    // If the Activity was already open/minimized when the user clicked "Solve This GIF",
+    // Discord focuses the existing iframe without reloading it — check pending launch on focus!
+    window.addEventListener('focus', () => {
+      void checkAndOpenPendingLaunch();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        void checkAndOpenPendingLaunch();
+      }
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Initialization error';
     appEl.innerHTML = `<div class="empty-state">Failed to start: ${escapeHtml(msg)}</div>`;
