@@ -1063,21 +1063,22 @@ async function handleDiscordInteraction(request: Request, env: Env): Promise<Res
     const userId = interaction.member?.user?.id ?? interaction.user?.id ?? '';
     const channelId = interaction.channel_id ?? '';
 
-    if (puzzleId && userId && channelId) {
+    if (puzzleId && userId) {
       const now = Date.now();
+      const chKey = channelId || 'any';
       if (env.DB) {
         await ensureDbSchema(env.DB);
+        await env.DB.prepare('DELETE FROM pending_launches WHERE user_id = ?')
+          .bind(userId)
+          .run();
         await env.DB.prepare(
           `INSERT INTO pending_launches (user_id, channel_id, puzzle_id, created_at)
-           VALUES (?, ?, ?, ?)
-           ON CONFLICT(user_id, channel_id) DO UPDATE SET
-             puzzle_id = excluded.puzzle_id,
-             created_at = excluded.created_at`
+           VALUES (?, ?, ?, ?)`
         )
-          .bind(userId, channelId, puzzleId, now)
+          .bind(userId, chKey, puzzleId, now)
           .run();
       } else {
-        memoryPendingLaunches.set(`${userId}:${channelId}`, { puzzleId, createdAt: now });
+        memoryPendingLaunches.set(userId, { puzzleId, createdAt: now });
       }
     }
 
@@ -1091,18 +1092,16 @@ async function handleDiscordInteraction(request: Request, env: Env): Promise<Res
 async function handleConsumePendingLaunch(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const userId = url.searchParams.get('userId')?.trim() ?? '';
-  const channelId = url.searchParams.get('channelId')?.trim() ?? '';
-  if (!userId || !channelId) {
+  if (!userId) {
     return jsonResponse({ puzzleId: null });
   }
 
-  const maxAgeMs = 90 * 1000;
+  const maxAgeMs = 120 * 1000;
   const cutoff = Date.now() - maxAgeMs;
 
   if (!env.DB) {
-    const key = `${userId}:${channelId}`;
-    const entry = memoryPendingLaunches.get(key);
-    memoryPendingLaunches.delete(key);
+    const entry = memoryPendingLaunches.get(userId);
+    memoryPendingLaunches.delete(userId);
     if (!entry || entry.createdAt < cutoff) {
       return jsonResponse({ puzzleId: null });
     }
@@ -1111,14 +1110,18 @@ async function handleConsumePendingLaunch(request: Request, env: Env): Promise<R
 
   await ensureDbSchema(env.DB);
   const row = (await env.DB.prepare(
-    'SELECT puzzle_id AS puzzleId, created_at AS createdAt FROM pending_launches WHERE user_id = ? AND channel_id = ?'
+    `SELECT puzzle_id AS puzzleId, created_at AS createdAt
+     FROM pending_launches
+     WHERE user_id = ?
+     ORDER BY created_at DESC
+     LIMIT 1`
   )
-    .bind(userId, channelId)
+    .bind(userId)
     .first()) as { puzzleId: string; createdAt: number } | null;
 
   if (row) {
-    await env.DB.prepare('DELETE FROM pending_launches WHERE user_id = ? AND channel_id = ?')
-      .bind(userId, channelId)
+    await env.DB.prepare('DELETE FROM pending_launches WHERE user_id = ?')
+      .bind(userId)
       .run();
   }
 

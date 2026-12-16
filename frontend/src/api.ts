@@ -211,16 +211,11 @@ export async function cancelPuzzle(puzzleId: string, userId: string): Promise<bo
   }
 }
 
-export async function consumePendingLaunch(
-  userId: string,
-  channelId: string | null
-): Promise<string | null> {
-  if (!channelId) return null;
+export async function consumePendingLaunch(userId: string): Promise<string | null> {
+  if (!userId) return null;
   try {
     const res = await fetch(
-      `${getApiBase()}/pending-launch?userId=${encodeURIComponent(
-        userId
-      )}&channelId=${encodeURIComponent(channelId)}`
+      `${getApiBase()}/pending-launch?userId=${encodeURIComponent(userId)}`
     );
     if (!res.ok) return null;
     const data = (await res.json()) as { puzzleId?: string | null };

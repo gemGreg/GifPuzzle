@@ -395,12 +395,21 @@ function renderGifCards(
   }
 }
 
-function renderGameScreen(payload: PuzzlePayload, isJoinedChallenge: boolean): void {
+function renderGameScreen(
+  payload: PuzzlePayload,
+  isJoinedChallenge: boolean,
+  forceReplay = false
+): void {
   cleanupGame();
   cleanupDemoPreviews();
 
   const { puzzle, scores } = payload;
   const topScore = scores[0] ?? null;
+  const existingScore = forceReplay
+    ? null
+    : scores.find((s) => s.userId === currentUser.id) ?? null;
+  const alreadySolved = Boolean(existingScore);
+
   let ghostEnabled = false;
   let soundEnabled = true;
 
@@ -410,9 +419,13 @@ function renderGameScreen(payload: PuzzlePayload, isJoinedChallenge: boolean): v
       )} (${escapeHtml(topScore.username)})</div>`
     : '';
 
-  const challengeBtnHtml = isJoinedChallenge
-    ? ''
-    : '<button class="btn btn-primary" id="shareBtn">🏆 Challenge</button>';
+  const challengeBtnHtml =
+    isJoinedChallenge || alreadySolved
+      ? ''
+      : '<button class="btn btn-primary" id="shareBtn">🏆 Challenge</button>';
+
+  const initialTimerLabel = existingScore ? formatTime(existingScore.timeMs) : '00.0s';
+  const initialProgressLabel = alreadySolved ? '24 / 24' : '1 / 24';
 
   appEl.innerHTML = `
     <div class="screen">
@@ -422,8 +435,8 @@ function renderGameScreen(payload: PuzzlePayload, isJoinedChallenge: boolean): v
         </div>
 
         <div class="topbar-center">
-          <div class="stat-pill">⏱️ <span id="timerText">00.0s</span></div>
-          <div class="stat-pill">🧩 <span id="progressText">1 / 24</span></div>
+          <div class="stat-pill">⏱️ <span id="timerText">${initialTimerLabel}</span></div>
+          <div class="stat-pill">🧩 <span id="progressText">${initialProgressLabel}</span></div>
           ${targetPillHtml}
         </div>
 
@@ -453,8 +466,11 @@ function renderGameScreen(payload: PuzzlePayload, isJoinedChallenge: boolean): v
   const mediaSrc = getPlayableMediaUrl(puzzle.mediaUrl);
 
   activeEngine = new ClassicGifJigsaw(canvas, puzzle, mediaSrc, {
+    startSolved: alreadySolved,
     onProgress: (largestGroup, totalPieces, groupCount) => {
-      progressText.textContent = `${largestGroup} / ${totalPieces} (${groupCount} groups)`;
+      progressText.textContent = alreadySolved
+        ? `${totalPieces} / ${totalPieces}`
+        : `${largestGroup} / ${totalPieces} (${groupCount} groups)`;
     },
     onPreviewChange: (showing) => {
       ghostEnabled = showing;
@@ -485,11 +501,27 @@ function renderGameScreen(payload: PuzzlePayload, isJoinedChallenge: boolean): v
     },
   });
 
-  timerInterval = window.setInterval(() => {
-    if (activeEngine) {
-      timerText.textContent = formatTime(activeEngine.getElapsedMs());
-    }
-  }, 100);
+  if (alreadySolved && existingScore) {
+    const rank = scores.findIndex((s) => s.userId === currentUser.id) + 1;
+    const isExpired =
+      Boolean(puzzle.isClosed) ||
+      (typeof puzzle.expiresAt === 'number' && puzzle.expiresAt <= Date.now());
+    showVictoryPanel(
+      payload,
+      existingScore.timeMs,
+      scores,
+      rank,
+      false,
+      isJoinedChallenge,
+      isExpired
+    );
+  } else {
+    timerInterval = window.setInterval(() => {
+      if (activeEngine) {
+        timerText.textContent = formatTime(activeEngine.getElapsedMs());
+      }
+    }, 100);
+  }
 
   ghostBtn.addEventListener('click', () => {
     activeEngine?.setShowGhost(!ghostEnabled);
@@ -726,7 +758,7 @@ function showVictoryPanel(
   });
 
   panel.querySelector('#replayBtn')!.addEventListener('click', () => {
-    renderGameScreen({ puzzle: payload.puzzle, scores }, isJoinedChallenge);
+    renderGameScreen({ puzzle: payload.puzzle, scores }, isJoinedChallenge, true);
   });
 
   panel.querySelector('#newGifBtn')!.addEventListener('click', () => {
@@ -743,7 +775,7 @@ async function bootstrap(): Promise<void> {
     currentChannelId = channelId;
 
     const targetPuzzleId =
-      initialPuzzleId || (await consumePendingLaunch(user.id, channelId));
+      initialPuzzleId || (await consumePendingLaunch(user.id));
 
     if (targetPuzzleId) {
       const payload = await fetchPuzzle(targetPuzzleId);

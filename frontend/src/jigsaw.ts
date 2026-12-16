@@ -31,6 +31,7 @@ export interface JigsawCallbacks {
   onPreviewChange?: (showing: boolean) => void;
   onReady?: () => void;
   onError?: (message: string) => void;
+  startSolved?: boolean;
 }
 
 /**
@@ -386,6 +387,17 @@ export class ClassicGifJigsaw {
     }));
 
     this.nextZ = this.pieces.length + 1;
+
+    if (this.callbacks.startSolved) {
+      this.solved = true;
+      for (const p of this.pieces) {
+        p.groupId = 0;
+        p.offsetX = this.guideX;
+        p.offsetY = this.guideY;
+      }
+      this.reportProgress();
+      return;
+    }
 
     if (scatter) {
       // Separate seeded RNG stream for initial scatter so shapes stay identical on resize
