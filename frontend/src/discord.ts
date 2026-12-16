@@ -3,6 +3,11 @@ import type { ScoreEntry, UserInfo } from './types';
 
 let discordSdk: DiscordSDK | null = null;
 let discordAccessToken: string | null = null;
+let sessionToken: string | null = null;
+
+export function getAuthHeaders(): Record<string, string> {
+  return sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {};
+}
 
 export function isRunningInDiscord(): boolean {
   const params = new URLSearchParams(window.location.search);
@@ -84,8 +89,12 @@ export async function initDiscord(): Promise<DiscordInitResult> {
     throw new Error('Failed to authenticate with Discord backend.');
   }
 
-  const { access_token } = (await tokenRes.json()) as { access_token: string };
+  const { access_token, session_token } = (await tokenRes.json()) as {
+    access_token: string;
+    session_token?: string | null;
+  };
   discordAccessToken = access_token;
+  sessionToken = session_token ?? null;
   const auth = await discordSdk.commands.authenticate({ access_token });
 
   const u = auth.user;

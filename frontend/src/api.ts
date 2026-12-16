@@ -1,5 +1,5 @@
 import { DEMO_GIFS } from './demoGifs';
-import { getApiBase } from './discord';
+import { getApiBase, getAuthHeaders } from './discord';
 import type {
   ChannelChallengeItem,
   GifItem,
@@ -122,7 +122,7 @@ export async function createPuzzle(
   try {
     const res = await fetch(`${getApiBase()}/puzzles`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
       body: JSON.stringify({
         klipyId: gif.id,
         title: gif.title,
@@ -180,12 +180,25 @@ export async function fetchPuzzle(puzzleId: string): Promise<PuzzlePayload | nul
   return null;
 }
 
+export async function markPuzzleStarted(puzzleId: string, user: UserInfo): Promise<void> {
+  try {
+    await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ userId: user.id, username: user.username }),
+    });
+  } catch {
+    // Ignore
+  }
+}
+
 export async function publishPuzzle(
   puzzleId: string
 ): Promise<{ published: boolean; postedByBot: boolean; expiresAt?: number | null }> {
   try {
     const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}/publish`, {
       method: 'POST',
+      headers: { ...getAuthHeaders() },
     });
     if (!res.ok) return { published: false, postedByBot: false };
     return (await res.json()) as {
@@ -202,7 +215,7 @@ export async function cancelPuzzle(puzzleId: string, userId: string): Promise<bo
   try {
     const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}/cancel`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
       body: JSON.stringify({ userId }),
     });
     return res.ok;
@@ -215,7 +228,8 @@ export async function consumePendingLaunch(userId: string): Promise<string | nul
   if (!userId) return null;
   try {
     const res = await fetch(
-      `${getApiBase()}/pending-launch?userId=${encodeURIComponent(userId)}`
+      `${getApiBase()}/pending-launch?userId=${encodeURIComponent(userId)}&t=${Date.now()}`,
+      { cache: 'no-store' }
     );
     if (!res.ok) return null;
     const data = (await res.json()) as { puzzleId?: string | null };
@@ -233,7 +247,7 @@ export async function submitScore(
   try {
     const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}/scores`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
       body: JSON.stringify({
         userId: user.id,
         username: user.username,

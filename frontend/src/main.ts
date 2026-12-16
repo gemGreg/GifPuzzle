@@ -7,6 +7,7 @@ import {
   fetchPuzzle,
   fetchTrendingGifs,
   getPlayableMediaUrl,
+  markPuzzleStarted,
   publishPuzzle,
   searchKlipyGifs,
   submitScore,
@@ -516,6 +517,7 @@ function renderGameScreen(
       isExpired
     );
   } else {
+    void markPuzzleStarted(puzzle.id, currentUser);
     timerInterval = window.setInterval(() => {
       if (activeEngine) {
         timerText.textContent = formatTime(activeEngine.getElapsedMs());

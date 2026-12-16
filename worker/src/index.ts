@@ -80,6 +80,121 @@ interface StoredScore {
 const memoryPuzzles = new Map<string, StoredPuzzle>();
 const memoryScores = new Map<string, StoredScore[]>();
 const memoryPendingLaunches = new Map<string, { puzzleId: string; createdAt: number }>();
+const memoryStarts = new Map<string, number>();
+
+interface SessionUser {
+  id: string;
+  username: string;
+  avatarUrl: string | null;
+}
+
+function base64UrlEncode(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlDecode(str: string): Uint8Array {
+  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+async function getHmacKey(secret: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify']
+  );
+}
+
+async function signSessionToken(user: SessionUser, secret: string): Promise<string> {
+  const payload = {
+    sub: user.id,
+    name: user.username,
+    avatar: user.avatarUrl,
+    exp: Date.now() + 24 * 60 * 60 * 1000,
+  };
+  const payloadB64 = base64UrlEncode(new TextEncoder().encode(JSON.stringify(payload)));
+  const key = await getHmacKey(secret);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payloadB64));
+  return `${payloadB64}.${base64UrlEncode(new Uint8Array(sig))}`;
+}
+
+async function verifySessionToken(token: string, secret: string): Promise<SessionUser | null> {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sigB64] = parts;
+  try {
+    const key = await getHmacKey(secret);
+    const valid = await crypto.subtle.verify(
+      'HMAC',
+      key,
+      base64UrlDecode(sigB64),
+      new TextEncoder().encode(payloadB64)
+    );
+    if (!valid) return null;
+    const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(payloadB64))) as {
+      sub?: string;
+      name?: string;
+      avatar?: string | null;
+      exp?: number;
+    };
+    if (!payload.sub || !payload.name || !payload.exp || payload.exp < Date.now()) {
+      return null;
+    }
+    return {
+      id: payload.sub,
+      username: payload.name,
+      avatarUrl: payload.avatar ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isLocalDevRequest(request: Request): boolean {
+  try {
+    const host = new URL(request.url).hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1';
+  } catch {
+    return false;
+  }
+}
+
+async function authenticateRequest(
+  request: Request,
+  env: Env,
+  fallbackBody?: { userId?: string; username?: string; avatarUrl?: string | null } | null
+): Promise<SessionUser | null> {
+  const authHeader = request.headers.get('Authorization') ?? '';
+  const secret = env.DISCORD_CLIENT_SECRET?.trim();
+
+  if (authHeader.startsWith('Bearer ') && secret) {
+    const token = authHeader.slice('Bearer '.length).trim();
+    const verified = await verifySessionToken(token, secret);
+    if (verified) return verified;
+  }
+
+  // Allow unsigned guest fallback ONLY on localhost/127.0.0.1 during local dev
+  if (isLocalDevRequest(request) && fallbackBody?.userId) {
+    return {
+      id: fallbackBody.userId.slice(0, 64),
+      username: (fallbackBody.username || 'Guest').slice(0, 64),
+      avatarUrl: fallbackBody.avatarUrl ? fallbackBody.avatarUrl.slice(0, 300) : null,
+    };
+  }
+
+  return null;
+}
 
 let dbSchemaReady = false;
 
@@ -133,6 +248,14 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
         PRIMARY KEY (user_id, channel_id)
       )
     `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS puzzle_starts (
+        puzzle_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        PRIMARY KEY (puzzle_id, user_id)
+      )
+    `),
   ]);
   // Migrate existing tables gracefully
   for (const sql of [
@@ -164,6 +287,7 @@ function jsonResponse(data: unknown, status = 200): Response {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
       ...CORS_HEADERS,
     },
   });
@@ -265,7 +389,39 @@ async function handleDiscordToken(request: Request, env: Env): Promise<Response>
     return jsonResponse({ error: 'Discord response missing access_token.' }, 502);
   }
 
-  return jsonResponse({ access_token: tokenData.access_token });
+  // Fetch verified Discord user identity and issue a signed HMAC session token
+  let sessionToken: string | null = null;
+  try {
+    const meRes = await fetch('https://discord.com/api/v10/users/@me', {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    });
+    if (meRes.ok) {
+      const me = (await meRes.json()) as {
+        id: string;
+        username: string;
+        global_name?: string | null;
+        avatar?: string | null;
+      };
+      const avatarUrl = me.avatar
+        ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.png?size=64`
+        : null;
+      sessionToken = await signSessionToken(
+        {
+          id: me.id,
+          username: me.global_name || me.username,
+          avatarUrl,
+        },
+        env.DISCORD_CLIENT_SECRET
+      );
+    }
+  } catch {
+    // Ignore if user lookup fails; frontend handles missing session token
+  }
+
+  return jsonResponse({
+    access_token: tokenData.access_token,
+    session_token: sessionToken,
+  });
 }
 
 async function handleShareCardUpload(request: Request, env: Env): Promise<Response> {
@@ -440,6 +596,49 @@ async function handleMediaProxy(request: Request): Promise<Response> {
   });
 }
 
+async function recordPuzzleStart(env: Env, puzzleId: string, userId: string): Promise<void> {
+  const now = Date.now();
+  if (!env.DB) {
+    memoryStarts.set(`${puzzleId}:${userId}`, now);
+    return;
+  }
+  await ensureDbSchema(env.DB);
+  await env.DB.prepare(
+    `INSERT INTO puzzle_starts (puzzle_id, user_id, started_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(puzzle_id, user_id) DO UPDATE SET started_at = excluded.started_at`
+  )
+    .bind(puzzleId, userId, now)
+    .run();
+}
+
+async function getPuzzleStart(env: Env, puzzleId: string, userId: string): Promise<number | null> {
+  if (!env.DB) {
+    return memoryStarts.get(`${puzzleId}:${userId}`) ?? null;
+  }
+  await ensureDbSchema(env.DB);
+  const row = (await env.DB.prepare(
+    'SELECT started_at AS startedAt FROM puzzle_starts WHERE puzzle_id = ? AND user_id = ?'
+  )
+    .bind(puzzleId, userId)
+    .first()) as { startedAt: number } | null;
+  return row?.startedAt ?? null;
+}
+
+async function handleStartPuzzle(
+  request: Request,
+  env: Env,
+  puzzleId: string
+): Promise<Response> {
+  const body = (await request.json().catch(() => null)) as { userId?: string; username?: string } | null;
+  const user = await authenticateRequest(request, env, body);
+  if (!user) {
+    return jsonResponse({ error: 'Unauthorized.' }, 401);
+  }
+  await recordPuzzleStart(env, puzzleId, user.id);
+  return jsonResponse({ ok: true });
+}
+
 async function handleCreatePuzzle(request: Request, env: Env): Promise<Response> {
   const body = (await request.json().catch(() => null)) as {
     klipyId?: string;
@@ -453,6 +652,14 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     createdById?: string;
     createdByName?: string;
   } | null;
+
+  const user = await authenticateRequest(request, env, {
+    userId: body?.createdById,
+    username: body?.createdByName,
+  });
+  if (!user) {
+    return jsonResponse({ error: 'Unauthorized.' }, 401);
+  }
 
   if (!body?.mediaUrl || !body?.title) {
     return jsonResponse({ error: 'Missing required puzzle fields.' }, 400);
@@ -484,8 +691,8 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     isPublished: false,
     isClosed: false,
     expiresAt: null,
-    createdById: (body.createdById || 'guest').slice(0, 64),
-    createdByName: (body.createdByName || 'Guest').slice(0, 64),
+    createdById: user.id.slice(0, 64),
+    createdByName: user.username.slice(0, 64),
     createdAt: now,
   };
 
@@ -522,6 +729,8 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     memoryPuzzles.set(puzzle.id, puzzle);
     memoryScores.set(puzzle.id, []);
   }
+
+  await recordPuzzleStart(env, puzzle.id, user.id);
 
   return jsonResponse({ puzzle, scores: [] }, 201);
 }
@@ -809,13 +1018,30 @@ async function handleSubmitScore(
     timeMs?: number;
   } | null;
 
-  if (!body?.userId || !body?.username || typeof body.timeMs !== 'number') {
-    return jsonResponse({ error: 'Missing required score fields.' }, 400);
+  const user = await authenticateRequest(request, env, body);
+  if (!user) {
+    return jsonResponse({ error: 'Unauthorized. Valid Discord session required.' }, 401);
   }
 
-  const timeMs = Math.round(body.timeMs);
-  if (timeMs < 1000 || timeMs > 24 * 60 * 60 * 1000) {
+  if (typeof body?.timeMs !== 'number') {
+    return jsonResponse({ error: 'Missing solve time.' }, 400);
+  }
+
+  let timeMs = Math.round(body.timeMs);
+  if (timeMs < 3000 || timeMs > 24 * 60 * 60 * 1000) {
     return jsonResponse({ error: 'Invalid solve time.' }, 400);
+  }
+
+  // Server-side anti-cheat: ensure reported solve time cannot be faster than server elapsed time
+  const startedAt = await getPuzzleStart(env, puzzleId, user.id);
+  if (startedAt !== null) {
+    const serverElapsed = Date.now() - startedAt;
+    if (serverElapsed < 2500) {
+      return jsonResponse({ error: 'Solve time too fast.' }, 400);
+    }
+    if (timeMs < serverElapsed - 3000) {
+      timeMs = Math.max(3000, serverElapsed - 1500);
+    }
   }
 
   const now = Date.now();
@@ -830,7 +1056,7 @@ async function handleSubmitScore(
       return jsonResponse({ isPersonalBest: false, rank: 0, scores, expired: true });
     }
     const list = memoryScores.get(puzzleId) ?? [];
-    const existing = list.find((s) => s.userId === body.userId);
+    const existing = list.find((s) => s.userId === user.id);
     const isPersonalBest = !existing || timeMs < existing.timeMs;
 
     if (existing) {
@@ -838,20 +1064,20 @@ async function handleSubmitScore(
         existing.timeMs = timeMs;
         existing.solvedAt = now;
       }
-      existing.username = body.username.slice(0, 64);
-      existing.avatarUrl = body.avatarUrl ? body.avatarUrl.slice(0, 300) : null;
+      existing.username = user.username.slice(0, 64);
+      existing.avatarUrl = user.avatarUrl ? user.avatarUrl.slice(0, 300) : null;
     } else {
       list.push({
-        userId: body.userId.slice(0, 64),
-        username: body.username.slice(0, 64),
-        avatarUrl: body.avatarUrl ? body.avatarUrl.slice(0, 300) : null,
+        userId: user.id.slice(0, 64),
+        username: user.username.slice(0, 64),
+        avatarUrl: user.avatarUrl ? user.avatarUrl.slice(0, 300) : null,
         timeMs,
         solvedAt: now,
       });
     }
     memoryScores.set(puzzleId, list);
     const scores = await fetchScores(env, puzzleId);
-    const rank = scores.findIndex((s) => s.userId === body.userId) + 1;
+    const rank = scores.findIndex((s) => s.userId === user.id) + 1;
     // Only update/repost Discord chat when a player sets a new or improved score on a published Challenge
     const chatSynced =
       isPersonalBest && (puzzle.isPublished || Boolean(puzzle.chatMessageId))
@@ -884,7 +1110,7 @@ async function handleSubmitScore(
   const prev = (await env.DB.prepare(
     'SELECT time_ms AS timeMs FROM scores WHERE puzzle_id = ? AND user_id = ?'
   )
-    .bind(puzzleId, body.userId)
+    .bind(puzzleId, user.id)
     .first()) as { timeMs: number } | null;
 
   const isPersonalBest = !prev || timeMs < prev.timeMs;
@@ -900,16 +1126,16 @@ async function handleSubmitScore(
   )
     .bind(
       puzzleId,
-      body.userId.slice(0, 64),
-      body.username.slice(0, 64),
-      body.avatarUrl ? body.avatarUrl.slice(0, 300) : null,
+      user.id.slice(0, 64),
+      user.username.slice(0, 64),
+      user.avatarUrl ? user.avatarUrl.slice(0, 300) : null,
       timeMs,
       now
     )
     .run();
 
   const scores = await fetchScores(env, puzzleId);
-  const rank = scores.findIndex((s) => s.userId === body.userId) + 1;
+  const rank = scores.findIndex((s) => s.userId === user.id) + 1;
   // Only update/repost Discord chat when a player sets a new or improved score on a published Challenge
   const chatSynced =
     isPersonalBest && (Boolean(puzzle.isPublished) || Boolean(puzzle.chatMessageId))
@@ -919,7 +1145,15 @@ async function handleSubmitScore(
   return jsonResponse({ isPersonalBest, rank, scores, chatSynced });
 }
 
-async function handlePublishPuzzle(env: Env, puzzleId: string): Promise<Response> {
+async function handlePublishPuzzle(
+  request: Request,
+  env: Env,
+  puzzleId: string
+): Promise<Response> {
+  const user = await authenticateRequest(request, env, { userId: 'local' });
+  if (!user) {
+    return jsonResponse({ error: 'Unauthorized.' }, 401);
+  }
   const expiresAt = Date.now() + CHALLENGE_DURATION_MS;
 
   if (!env.DB) {
@@ -973,14 +1207,15 @@ async function handleCancelPuzzle(
   puzzleId: string
 ): Promise<Response> {
   const body = (await request.json().catch(() => null)) as { userId?: string } | null;
-  if (!body?.userId) {
-    return jsonResponse({ error: 'Missing userId.' }, 400);
+  const user = await authenticateRequest(request, env, body);
+  if (!user) {
+    return jsonResponse({ error: 'Unauthorized.' }, 401);
   }
 
   if (!env.DB) {
     const puzzle = memoryPuzzles.get(puzzleId);
     if (!puzzle) return jsonResponse({ error: 'Puzzle not found.' }, 404);
-    if (puzzle.createdById !== body.userId) {
+    if (puzzle.createdById !== user.id) {
       return jsonResponse({ error: 'Only the challenge author can end it.' }, 403);
     }
     puzzle.isClosed = true;
@@ -1009,7 +1244,7 @@ async function handleCancelPuzzle(
   if (!puzzle) {
     return jsonResponse({ error: 'Puzzle not found.' }, 404);
   }
-  if (puzzle.createdById !== body.userId) {
+  if (puzzle.createdById !== user.id) {
     return jsonResponse({ error: 'Only the challenge author can end it.' }, 403);
   }
 
@@ -1223,9 +1458,14 @@ export default {
         return await handleGetPuzzle(env, puzzleMatch[1]);
       }
 
+      const startMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/start$/);
+      if (startMatch && request.method === 'POST') {
+        return await handleStartPuzzle(request, env, startMatch[1]);
+      }
+
       const publishMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/publish$/);
       if (publishMatch && request.method === 'POST') {
-        return await handlePublishPuzzle(env, publishMatch[1]);
+        return await handlePublishPuzzle(request, env, publishMatch[1]);
       }
 
       const cancelMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/cancel$/);
