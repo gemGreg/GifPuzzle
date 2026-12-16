@@ -1,6 +1,7 @@
 name = "gifpuzzle"
 main = "worker/src/index.ts"
 compatibility_date = "2025-04-01"
+keep_vars = true
 
 [assets]
 directory = "./frontend/dist"
