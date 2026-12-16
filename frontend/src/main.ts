@@ -464,11 +464,6 @@ function renderGameScreen(
       )} (${escapeHtml(topScore.username)})</div>`
     : '';
 
-  const challengeBtnHtml =
-    isJoinedChallenge || alreadySolved
-      ? ''
-      : '<button class="btn btn-primary" id="shareBtn">🏆 Challenge</button>';
-
   const initialTimerLabel = existingScore ? formatTime(existingScore.timeMs) : '00.0s';
   const initialProgressLabel = alreadySolved ? '24 / 24' : '1 / 24';
 
@@ -488,7 +483,6 @@ function renderGameScreen(
         <div class="topbar-right">
           <button class="btn" id="ghostBtn" title="Show full GIF preview">Preview</button>
           <button class="btn btn-active" id="soundBtn" title="Toggle snap sound">🔊</button>
-          ${challengeBtnHtml}
         </div>
       </header>
 
@@ -505,7 +499,6 @@ function renderGameScreen(
   const progressText = document.getElementById('progressText')!;
   const ghostBtn = document.getElementById('ghostBtn')!;
   const soundBtn = document.getElementById('soundBtn')!;
-  const shareBtn = document.getElementById('shareBtn');
   const backBtn = document.getElementById('backBtn')!;
 
   const mediaSrc = getPlayableMediaUrl(puzzle.mediaUrl);
@@ -579,22 +572,6 @@ function renderGameScreen(
     soundBtn.textContent = soundEnabled ? '🔊' : '🔇';
     soundBtn.classList.toggle('btn-active', soundEnabled);
   });
-
-  if (shareBtn) {
-    shareBtn.addEventListener('click', async () => {
-      await publishPuzzle(puzzle.id);
-      const res = await sharePuzzleToChat({
-        puzzleId: puzzle.id,
-        title: puzzle.title,
-        scores: payload.scores,
-      });
-      showToast(
-        res.method === 'discord'
-          ? 'Challenge link opened for Discord chat!'
-          : 'Challenge link copied to clipboard!'
-      );
-    });
-  }
 
   backBtn.addEventListener('click', () => {
     void renderPickerScreen();
