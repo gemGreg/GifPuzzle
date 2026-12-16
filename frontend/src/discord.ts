@@ -102,10 +102,14 @@ export async function initDiscord(): Promise<DiscordInitResult> {
     ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=64`
     : null;
 
-  const customId =
+  const rawCustomId =
     discordSdk.customId ??
     urlParams.get('custom_id') ??
     queryPuzzleId;
+  const initialPuzzleId =
+    rawCustomId && rawCustomId !== 'undefined' && rawCustomId !== 'null'
+      ? rawCustomId
+      : null;
 
   return {
     user: {
@@ -115,7 +119,7 @@ export async function initDiscord(): Promise<DiscordInitResult> {
       isDiscord: true,
     },
     channelId: discordSdk.channelId ?? null,
-    initialPuzzleId: customId || null,
+    initialPuzzleId,
   };
 }
 
