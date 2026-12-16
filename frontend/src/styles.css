@@ -388,68 +388,75 @@ input {
   touch-action: none;
 }
 
-/* Victory Modal */
-.modal-backdrop {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  z-index: 20;
+/* Victory Side Panel (docked beside solved GIF on desktop, bottom on mobile) */
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
-.modal-card {
-  width: 100%;
-  max-width: 440px;
+@keyframes slideInUp {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.victory-panel {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  bottom: 16px;
+  width: 330px;
+  max-width: calc(100% - 32px);
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 14px;
-  padding: 22px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+  padding: 18px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+  z-index: 20;
+  animation: slideInRight 0.28s ease-out;
+  overflow-y: auto;
 }
 
-.modal-header {
+@media (max-width: 768px) {
+  .victory-panel {
+    top: auto;
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    width: auto;
+    max-width: none;
+    max-height: 46%;
+    animation: slideInUp 0.28s ease-out;
+  }
+}
+
+.victory-header {
   display: flex;
-  align-items: center;
-  gap: 14px;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.modal-thumb {
-  width: 96px;
-  height: 74px;
-  border-radius: 10px;
-  overflow: hidden;
-  flex-shrink: 0;
-  border: 2px solid var(--green);
-  background: var(--bg-dark);
-}
-
-.modal-thumb video,
-.modal-thumb canvas {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.modal-header-info {
-  min-width: 0;
-  flex: 1;
-}
-
-.modal-header h2 {
-  margin: 0 0 2px;
+.victory-header h2 {
+  margin: 0;
   font-size: 19px;
 }
 
 .solve-time-big {
-  font-size: 30px;
+  font-size: 32px;
   font-weight: 800;
   color: var(--green);
   line-height: 1.1;
@@ -460,7 +467,9 @@ input {
   background: var(--bg-dark);
   border-radius: 10px;
   padding: 10px 12px;
-  max-height: 220px;
+  flex: 1;
+  min-height: 80px;
+  max-height: 260px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -496,6 +505,7 @@ input {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-top: auto;
 }
 
 .modal-actions .btn {

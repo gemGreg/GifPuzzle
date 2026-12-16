@@ -10,6 +10,7 @@ export interface GifItem {
   title: string;
   mediaUrl: string;
   previewUrl: string;
+  thumbUrl?: string;
   width: number;
   height: number;
 }

@@ -75,6 +75,7 @@ export class ClassicGifJigsaw {
   private rafId = 0;
   private startTime = 0;
   private solved = false;
+  private solvedPanelReserve = 0;
   private destroyed = false;
   private resizeObserver: ResizeObserver;
 
@@ -121,6 +122,11 @@ export class ClassicGifJigsaw {
 
   public setSoundEnabled(enabled: boolean): void {
     this.soundEnabled = enabled;
+  }
+
+  /** Reserves horizontal space on the right (desktop) when the victory panel is docked */
+  public setSolvedPanelReserve(px: number): void {
+    this.solvedPanelReserve = Math.max(0, px);
   }
 
   public getElapsedMs(): number {
@@ -713,16 +719,28 @@ export class ClassicGifJigsaw {
 
     const media = this.getMediaSource();
 
-    // Completed puzzle celebration view
+    // Completed puzzle celebration view (shifts cleanly beside the victory panel)
     if (this.solved && media) {
+      const availW = Math.max(200, this.boardW - this.solvedPanelReserve - 32);
+      const availH = Math.max(180, this.boardH - 48);
+      const aspect = this.puzzle.width / this.puzzle.height;
+      let drawW = availW;
+      let drawH = drawW / aspect;
+      if (drawH > availH) {
+        drawH = availH;
+        drawW = drawH * aspect;
+      }
+      const drawX = (this.boardW - this.solvedPanelReserve - drawW) / 2;
+      const drawY = (this.boardH - drawH) / 2;
+
       ctx.save();
       ctx.shadowColor = 'rgba(88, 101, 242, 0.55)';
       ctx.shadowBlur = 28;
       ctx.beginPath();
-      ctx.roundRect(this.guideX, this.guideY, this.puzzleW, this.puzzleH, 14);
+      ctx.roundRect(drawX, drawY, drawW, drawH, 14);
       ctx.save();
       ctx.clip();
-      ctx.drawImage(media, this.guideX, this.guideY, this.puzzleW, this.puzzleH);
+      ctx.drawImage(media, drawX, drawY, drawW, drawH);
       ctx.restore();
       ctx.strokeStyle = '#57f287';
       ctx.lineWidth = 3;

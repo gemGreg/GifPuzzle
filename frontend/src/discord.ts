@@ -118,14 +118,13 @@ function formatLeaderboardTime(ms: number): string {
 }
 
 function buildChallengeMessage(options: {
-  title: string;
   timeFormatted?: string;
   scores?: ScoreEntry[];
 }): string {
   const medals = ['🥇', '🥈', '🥉'];
   const lines: string[] = [];
 
-  lines.push(`🧩 **GIF Puzzle Challenge** — "${options.title}" (24 pcs)`);
+  lines.push('🧩 **GIF Puzzle Challenge** (24 pcs)');
 
   if (options.scores && options.scores.length > 0) {
     const top = options.scores.slice(0, 5);

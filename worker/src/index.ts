@@ -3,6 +3,7 @@ export interface Env {
   ASSETS?: Fetcher;
   DISCORD_CLIENT_ID?: string;
   DISCORD_CLIENT_SECRET?: string;
+  DISCORD_BOT_TOKEN?: string;
   KLIPY_APP_KEY?: string;
 }
 
@@ -38,6 +39,7 @@ interface GifItem {
   title: string;
   mediaUrl: string;
   previewUrl: string;
+  thumbUrl: string;
   width: number;
   height: number;
 }
@@ -48,10 +50,12 @@ interface StoredPuzzle {
   title: string;
   mediaUrl: string;
   previewUrl: string;
+  thumbUrl: string;
   width: number;
   height: number;
   seed: number;
   channelId: string | null;
+  chatMessageId: string | null;
   createdById: string;
   createdByName: string;
   createdAt: number;
@@ -81,10 +85,12 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
         title TEXT NOT NULL,
         media_url TEXT NOT NULL,
         preview_url TEXT NOT NULL,
+        thumb_url TEXT,
         width INTEGER NOT NULL,
         height INTEGER NOT NULL,
         seed INTEGER NOT NULL,
         channel_id TEXT,
+        chat_message_id TEXT,
         created_by_id TEXT NOT NULL,
         created_by_name TEXT NOT NULL,
         created_at INTEGER NOT NULL
@@ -108,18 +114,18 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
         ON scores(puzzle_id, time_ms ASC)
     `),
   ]);
-  // Migrate existing tables that were created before channel_id existed
-  try {
-    await db.prepare('ALTER TABLE puzzles ADD COLUMN channel_id TEXT').run();
-  } catch {
-    // Column already exists
-  }
-  try {
-    await db
-      .prepare('CREATE INDEX IF NOT EXISTS idx_puzzles_channel_created ON puzzles(channel_id, created_at DESC)')
-      .run();
-  } catch {
-    // Ignore
+  // Migrate existing tables gracefully
+  for (const sql of [
+    'ALTER TABLE puzzles ADD COLUMN channel_id TEXT',
+    'ALTER TABLE puzzles ADD COLUMN chat_message_id TEXT',
+    'ALTER TABLE puzzles ADD COLUMN thumb_url TEXT',
+    'CREATE INDEX IF NOT EXISTS idx_puzzles_channel_created ON puzzles(channel_id, created_at DESC)',
+  ]) {
+    try {
+      await db.prepare(sql).run();
+    } catch {
+      // Column or index already exists
+    }
   }
   dbSchemaReady = true;
 }
@@ -181,6 +187,15 @@ function normalizeKlipyItem(raw: KlipyGifRaw): GifItem | null {
     file.xs?.gif ??
     playFormat;
 
+  const thumbFormat =
+    file.sm?.gif ??
+    file.xs?.gif ??
+    file.md?.gif ??
+    file.sm?.webp ??
+    file.sm?.jpg ??
+    file.md?.jpg ??
+    previewFormat;
+
   if (!playFormat?.url || !previewFormat?.url) return null;
 
   return {
@@ -188,6 +203,7 @@ function normalizeKlipyItem(raw: KlipyGifRaw): GifItem | null {
     title: (raw.title || raw.slug || 'Klipy GIF').replace(/-/g, ' ').trim(),
     mediaUrl: playFormat.url,
     previewUrl: previewFormat.url,
+    thumbUrl: thumbFormat?.url || previewFormat.url,
     width: Number(playFormat.width) || 480,
     height: Number(playFormat.height) || 360,
   };
@@ -362,6 +378,7 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     title?: string;
     mediaUrl?: string;
     previewUrl?: string;
+    thumbUrl?: string;
     width?: number;
     height?: number;
     channelId?: string | null;
@@ -390,10 +407,12 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     title: body.title.slice(0, 120),
     mediaUrl: body.mediaUrl,
     previewUrl: body.previewUrl || body.mediaUrl,
+    thumbUrl: body.thumbUrl || body.previewUrl || body.mediaUrl,
     width: Math.max(64, Math.min(2048, Number(body.width) || 480)),
     height: Math.max(64, Math.min(2048, Number(body.height) || 360)),
     seed,
     channelId: body.channelId ? body.channelId.slice(0, 64) : null,
+    chatMessageId: null,
     createdById: (body.createdById || 'guest').slice(0, 64),
     createdByName: (body.createdByName || 'Guest').slice(0, 64),
     createdAt: now,
@@ -403,9 +422,9 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     await ensureDbSchema(env.DB);
     await env.DB.prepare(
       `INSERT INTO puzzles (
-        id, klipy_id, title, media_url, preview_url,
-        width, height, seed, channel_id, created_by_id, created_by_name, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        id, klipy_id, title, media_url, preview_url, thumb_url,
+        width, height, seed, channel_id, chat_message_id, created_by_id, created_by_name, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         puzzle.id,
@@ -413,10 +432,12 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
         puzzle.title,
         puzzle.mediaUrl,
         puzzle.previewUrl,
+        puzzle.thumbUrl,
         puzzle.width,
         puzzle.height,
         puzzle.seed,
         puzzle.channelId,
+        puzzle.chatMessageId,
         puzzle.createdById,
         puzzle.createdByName,
         puzzle.createdAt
@@ -508,8 +529,9 @@ async function handleGetPuzzle(env: Env, puzzleId: string): Promise<Response> {
   await ensureDbSchema(env.DB);
   const row = await env.DB.prepare(
     `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
-            preview_url AS previewUrl, width, height, seed,
-            channel_id AS channelId,
+            preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
+            width, height, seed,
+            channel_id AS channelId, chat_message_id AS chatMessageId,
             created_by_id AS createdById, created_by_name AS createdByName,
             created_at AS createdAt
      FROM puzzles
@@ -524,6 +546,99 @@ async function handleGetPuzzle(env: Env, puzzleId: string): Promise<Response> {
 
   const scores = await fetchScores(env, puzzleId);
   return jsonResponse({ puzzle: row, scores });
+}
+
+function formatDiscordTime(ms: number): string {
+  const totalSec = ms / 1000;
+  const mins = Math.floor(totalSec / 60);
+  const secs = (totalSec % 60).toFixed(1).padStart(4, '0');
+  return mins > 0 ? `${mins}:${secs}` : `${secs}s`;
+}
+
+/**
+ * Wordle-style live Discord scoreboard:
+ * - If this puzzle already has a bot message in the channel, edits it in place (PATCH)
+ *   to add/update the player's rank.
+ * - Otherwise posts a new embed (POST) with the GIF thumbnail and stores chat_message_id.
+ */
+async function syncDiscordChannelScoreboard(
+  env: Env,
+  puzzle: StoredPuzzle,
+  scores: StoredScore[]
+): Promise<boolean> {
+  const botToken = env.DISCORD_BOT_TOKEN?.trim();
+  const channelId = puzzle.channelId?.trim();
+  if (!botToken || !channelId || !/^\d{15,22}$/.test(channelId)) {
+    return false;
+  }
+
+  const medals = ['🥇', '🥈', '🥉'];
+  const lines = scores.slice(0, 10).map((s, idx) => {
+    const prefix = medals[idx] ?? `**#${idx + 1}**`;
+    return `${prefix} **${s.username}** — \`${formatDiscordTime(s.timeMs)}\``;
+  });
+  if (scores.length > 10) {
+    lines.push(`*…and ${scores.length - 10} more players*`);
+  }
+
+  const embed: Record<string, unknown> = {
+    title: '🧩 GIF Puzzle (24 pcs)',
+    description: lines.join('\n'),
+    color: 0x5865f2,
+    footer: {
+      text: `${scores.length} ${scores.length === 1 ? 'player' : 'players'} solved • Launch GIF Puzzle in this channel to beat #1!`,
+    },
+    timestamp: new Date().toISOString(),
+  };
+
+  // Show the actual GIF/image thumbnail inside the Discord embed when available
+  const thumb = puzzle.thumbUrl || '';
+  if (thumb.startsWith('https://') && !thumb.endsWith('.mp4') && !thumb.endsWith('.webm')) {
+    embed.thumbnail = { url: thumb };
+  }
+
+  const payload = JSON.stringify({ embeds: [embed] });
+  const headers = {
+    Authorization: `Bot ${botToken}`,
+    'Content-Type': 'application/json',
+  };
+
+  try {
+    // 1. Try editing existing scoreboard message in place
+    if (puzzle.chatMessageId) {
+      const patchRes = await fetch(
+        `https://discord.com/api/v10/channels/${channelId}/messages/${puzzle.chatMessageId}`,
+        { method: 'PATCH', headers, body: payload }
+      );
+      if (patchRes.ok) {
+        return true;
+      }
+    }
+
+    // 2. Otherwise post a new scoreboard message and save its message ID
+    const postRes = await fetch(
+      `https://discord.com/api/v10/channels/${channelId}/messages`,
+      { method: 'POST', headers, body: payload }
+    );
+    if (!postRes.ok) {
+      return false;
+    }
+
+    const posted = (await postRes.json()) as { id?: string };
+    if (posted.id) {
+      puzzle.chatMessageId = posted.id;
+      if (env.DB) {
+        await env.DB.prepare('UPDATE puzzles SET chat_message_id = ? WHERE id = ?')
+          .bind(posted.id, puzzle.id)
+          .run();
+      } else {
+        memoryPuzzles.set(puzzle.id, puzzle);
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function handleSubmitScore(
@@ -550,7 +665,8 @@ async function handleSubmitScore(
   const now = Date.now();
 
   if (!env.DB) {
-    if (!memoryPuzzles.has(puzzleId)) {
+    const puzzle = memoryPuzzles.get(puzzleId);
+    if (!puzzle) {
       return jsonResponse({ error: 'Puzzle not found.' }, 404);
     }
     const list = memoryScores.get(puzzleId) ?? [];
@@ -576,14 +692,23 @@ async function handleSubmitScore(
     memoryScores.set(puzzleId, list);
     const scores = await fetchScores(env, puzzleId);
     const rank = scores.findIndex((s) => s.userId === body.userId) + 1;
-    return jsonResponse({ isPersonalBest, rank, scores });
+    const chatSynced = await syncDiscordChannelScoreboard(env, puzzle, scores);
+    return jsonResponse({ isPersonalBest, rank, scores, chatSynced });
   }
 
   await ensureDbSchema(env.DB);
-  const exists = await env.DB.prepare('SELECT id FROM puzzles WHERE id = ?')
+  const puzzle = await env.DB.prepare(
+    `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
+            preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
+            width, height, seed,
+            channel_id AS channelId, chat_message_id AS chatMessageId,
+            created_by_id AS createdById, created_by_name AS createdByName,
+            created_at AS createdAt
+     FROM puzzles WHERE id = ?`
+  )
     .bind(puzzleId)
-    .first();
-  if (!exists) {
+    .first<StoredPuzzle>();
+  if (!puzzle) {
     return jsonResponse({ error: 'Puzzle not found.' }, 404);
   }
 
@@ -616,8 +741,9 @@ async function handleSubmitScore(
 
   const scores = await fetchScores(env, puzzleId);
   const rank = scores.findIndex((s) => s.userId === body.userId) + 1;
+  const chatSynced = await syncDiscordChannelScoreboard(env, puzzle, scores);
 
-  return jsonResponse({ isPersonalBest, rank, scores });
+  return jsonResponse({ isPersonalBest, rank, scores, chatSynced });
 }
 
 export default {

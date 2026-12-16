@@ -113,6 +113,7 @@ export async function createPuzzle(
         title: gif.title,
         mediaUrl: gif.mediaUrl,
         previewUrl: gif.previewUrl,
+        thumbUrl: gif.thumbUrl || gif.previewUrl,
         width: gif.width,
         height: gif.height,
         channelId,
