@@ -32,6 +32,7 @@ export interface JigsawCallbacks {
   onReady?: () => void;
   onError?: (message: string) => void;
   startSolved?: boolean;
+  waitForStart?: boolean;
 }
 
 /**
@@ -75,6 +76,7 @@ export class ClassicGifJigsaw {
 
   private rafId = 0;
   private startTime = 0;
+  private inputLocked = false;
   private solved = false;
   private solvedPanelReserve = 0;
   private destroyed = false;
@@ -134,6 +136,33 @@ export class ClassicGifJigsaw {
   public getElapsedMs(): number {
     if (!this.startTime) return 0;
     return Math.max(0, performance.now() - this.startTime);
+  }
+
+  /** Unlocks piece dragging and starts the puzzle stopwatch (called after 3-2-1 countdown) */
+  public beginPlay(): void {
+    if (this.solved) return;
+    this.inputLocked = false;
+    this.startTime = performance.now();
+  }
+
+  public playCountdownBeep(isGo = false): void {
+    if (!this.soundEnabled) return;
+    try {
+      this.audioCtx ??= new AudioContext();
+      const now = this.audioCtx.currentTime;
+      const osc = this.audioCtx.createOscillator();
+      const gain = this.audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(isGo ? 880 : 520, now);
+      gain.gain.setValueAtTime(isGo ? 0.14 : 0.1, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + (isGo ? 0.22 : 0.14));
+      osc.connect(gain);
+      gain.connect(this.audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + (isGo ? 0.22 : 0.14));
+    } catch {
+      // Ignore audio errors
+    }
   }
 
   /** Moves single/unmerged pieces neatly around the edges of the playfield */
@@ -405,7 +434,13 @@ export class ClassicGifJigsaw {
       this.scatterPieces(createRng((this.puzzle.seed ^ 0x9e3779b9) >>> 0));
     }
 
-    this.startTime = performance.now();
+    if (this.callbacks.waitForStart) {
+      this.inputLocked = true;
+      this.startTime = 0;
+    } else {
+      this.inputLocked = false;
+      this.startTime = performance.now();
+    }
     this.reportProgress();
   }
 
@@ -454,7 +489,7 @@ export class ClassicGifJigsaw {
   }
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (this.solved || this.dragPointerId !== null) return;
+    if (this.solved || this.inputLocked || this.dragPointerId !== null) return;
 
     // Clicking anywhere while Preview overlay is open closes Preview cleanly
     if (this.showGhost) {

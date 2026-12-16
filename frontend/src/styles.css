@@ -609,6 +609,68 @@ input {
   margin-top: 4px;
 }
 
+@keyframes countdownPop {
+  0% {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+  25% {
+    opacity: 1;
+    transform: scale(0.95);
+  }
+  45% {
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0.18;
+    transform: scale(0.86);
+  }
+}
+
+.countdown-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(17, 18, 20, 0.72);
+  backdrop-filter: blur(6px);
+  z-index: 30;
+  pointer-events: all;
+}
+
+.countdown-overlay.is-go {
+  background: transparent;
+  backdrop-filter: none;
+  pointer-events: none;
+}
+
+.countdown-number {
+  font-size: clamp(110px, 24vw, 220px);
+  font-weight: 900;
+  line-height: 1;
+  color: #ffffff;
+  text-shadow: 0 12px 44px rgba(88, 101, 242, 0.75);
+  animation: countdownPop 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.countdown-overlay.is-go .countdown-number {
+  color: var(--green);
+  font-size: clamp(92px, 20vw, 180px);
+  text-shadow: 0 12px 44px rgba(87, 242, 135, 0.7);
+  animation-duration: 0.45s;
+}
+
+.countdown-subtitle {
+  margin-top: 12px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
 .toast {
   position: fixed;
   bottom: 18px;

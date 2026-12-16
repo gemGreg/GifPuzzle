@@ -36,6 +36,7 @@ let selectedPieceCount: 24 | 48 = 24;
 
 let activeEngine: ClassicGifJigsaw | null = null;
 let timerInterval: number | null = null;
+let countdownTimer: number | null = null;
 let demoPreviewRaf = 0;
 let searchDebounceTimer: number | null = null;
 
@@ -96,6 +97,10 @@ function cleanupGame(): void {
   if (timerInterval !== null) {
     window.clearInterval(timerInterval);
     timerInterval = null;
+  }
+  if (countdownTimer !== null) {
+    window.clearTimeout(countdownTimer);
+    countdownTimer = null;
   }
   if (activeEngine) {
     activeEngine.destroy();
@@ -515,8 +520,66 @@ function renderGameScreen(
 
   const mediaSrc = getPlayableMediaUrl(puzzle.mediaUrl);
 
+  const startCountdown = () => {
+    const stage = document.getElementById('boardStage');
+    if (!stage || !activeEngine) return;
+
+    const existing = stage.querySelector('.countdown-overlay');
+    if (existing) existing.remove();
+
+    const overlay = document.createElement('div');
+    overlay.className = 'countdown-overlay';
+    stage.appendChild(overlay);
+
+    const steps = ['3', '2', '1'];
+    let idx = 0;
+
+    const showStep = () => {
+      if (!activeEngine) {
+        overlay.remove();
+        return;
+      }
+
+      if (idx < steps.length) {
+        overlay.innerHTML = `
+          <div class="countdown-number">${steps[idx]}</div>
+          <div class="countdown-subtitle">Get Ready!</div>
+        `;
+        activeEngine.playCountdownBeep(false);
+        idx += 1;
+        countdownTimer = window.setTimeout(showStep, 900);
+      } else {
+        // GO! Unlock board, start stopwatch, and notify backend of exact start time
+        overlay.classList.add('is-go');
+        overlay.innerHTML = '<div class="countdown-number">GO!</div>';
+        activeEngine.playCountdownBeep(true);
+        activeEngine.beginPlay();
+        void markPuzzleStarted(puzzle.id, currentUser);
+
+        timerInterval = window.setInterval(() => {
+          if (activeEngine) {
+            timerText.textContent = formatTime(activeEngine.getElapsedMs());
+          }
+        }, 100);
+
+        countdownTimer = window.setTimeout(() => {
+          countdownTimer = null;
+          overlay.remove();
+        }, 450);
+      }
+    };
+
+    showStep();
+  };
+
   activeEngine = new ClassicGifJigsaw(canvas, puzzle, mediaSrc, {
     startSolved: alreadySolved,
+    waitForStart: !alreadySolved,
+    onReady: () => {
+      if (!alreadySolved) {
+        startCountdown();
+      }
+    },
     onProgress: (largestGroup, totalPieces, groupCount) => {
       progressText.textContent = alreadySolved
         ? `${totalPieces} / ${totalPieces}`
@@ -565,13 +628,6 @@ function renderGameScreen(
       isJoinedChallenge,
       isExpired
     );
-  } else {
-    void markPuzzleStarted(puzzle.id, currentUser);
-    timerInterval = window.setInterval(() => {
-      if (activeEngine) {
-        timerText.textContent = formatTime(activeEngine.getElapsedMs());
-      }
-    }, 100);
   }
 
   ghostBtn.addEventListener('click', () => {
