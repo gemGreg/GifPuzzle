@@ -194,6 +194,23 @@ input {
   border-color: var(--accent);
 }
 
+.select-input {
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+}
+
+.select-input:focus {
+  border-color: var(--accent);
+}
+
 .banner {
   margin: 12px 16px 0;
   padding: 10px 14px;

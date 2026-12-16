@@ -131,13 +131,15 @@ function formatLeaderboardTime(ms: number): string {
 }
 
 function buildChallengeMessage(options: {
+  pieceCount?: number;
   timeFormatted?: string;
   scores?: ScoreEntry[];
 }): string {
+  const pcs = options.pieceCount === 48 ? 48 : 24;
   const medals = ['🥇', '🥈', '🥉'];
   const lines: string[] = [];
 
-  lines.push('🧩 **GIF Puzzle Challenge** (24 pcs)');
+  lines.push(`🧩 **GIF Puzzle Challenge** (${pcs} pcs)`);
 
   if (options.scores && options.scores.length > 0) {
     const top = options.scores.slice(0, 5);
@@ -162,6 +164,7 @@ function buildChallengeMessage(options: {
 export async function sharePuzzleToChat(options: {
   puzzleId: string;
   title: string;
+  pieceCount?: number;
   timeFormatted?: string;
   scores?: ScoreEntry[];
 }): Promise<{ shared: boolean; method: 'discord' | 'clipboard'; message: string }> {

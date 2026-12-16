@@ -32,6 +32,7 @@ let currentUser: UserInfo = {
   isDiscord: false,
 };
 let currentChannelId: string | null = null;
+let selectedPieceCount: 24 | 48 = 24;
 
 let activeEngine: ClassicGifJigsaw | null = null;
 let timerInterval: number | null = null;
@@ -156,7 +157,7 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     <div class="screen">
       <header class="topbar">
         <div class="topbar-left">
-          <div class="brand">🧩 GIF Puzzle <span class="badge">24 pcs • Classic</span></div>
+          <div class="brand">🧩 GIF Puzzle <span class="badge">Classic Jigsaw</span></div>
         </div>
         <div class="topbar-right">
           ${renderUserPill()}
@@ -172,6 +173,10 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
             placeholder="Search Klipy GIFs (e.g., cat, dance, fail)..."
             value="${escapeHtml(initialQuery)}"
           />
+          <select class="select-input" id="pieceCountSelect" title="Number of puzzle pieces">
+            <option value="24" ${selectedPieceCount === 24 ? 'selected' : ''}>24 pcs</option>
+            <option value="48" ${selectedPieceCount === 48 ? 'selected' : ''}>48 pcs</option>
+          </select>
           <button class="btn btn-primary" type="submit">Search</button>
           <button class="btn" type="button" id="trendingBtn">Trending</button>
         </form>
@@ -199,8 +204,13 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
 
   const searchForm = document.getElementById('searchForm') as HTMLFormElement;
   const searchInput = document.getElementById('searchInput') as HTMLInputElement;
+  const pieceCountSelect = document.getElementById('pieceCountSelect') as HTMLSelectElement;
   const trendingBtn = document.getElementById('trendingBtn') as HTMLButtonElement;
   const gifSectionHeading = document.getElementById('gifSectionHeading')!;
+
+  pieceCountSelect.addEventListener('change', () => {
+    selectedPieceCount = pieceCountSelect.value === '48' ? 48 : 24;
+  });
 
   const demoUpdaters: Array<(t: number) => void> = [];
 
@@ -347,9 +357,10 @@ function renderChallengeCard(
     ch.bestTimeMs !== null && ch.bestUsername
       ? `🥇 ${formatTime(ch.bestTimeMs)} • ${ch.bestUsername}`
       : 'Be the first to solve!';
-  const countText = `${ch.playerCount} ${ch.playerCount === 1 ? 'player' : 'players'} • ⏳ ${formatTimeLeft(
-    ch.expiresAt
-  )}`;
+  const pcs = ch.pieceCount === 48 ? 48 : 24;
+  const countText = `${pcs} pcs • ${ch.playerCount} ${
+    ch.playerCount === 1 ? 'player' : 'players'
+  } • ⏳ ${formatTimeLeft(ch.expiresAt)}`;
 
   const meta = document.createElement('div');
   meta.className = 'challenge-meta';
@@ -432,7 +443,7 @@ function renderGifCards(
 
     card.addEventListener('click', async () => {
       card.style.opacity = '0.6';
-      const payload = await createPuzzle(gif, currentUser, currentChannelId);
+      const payload = await createPuzzle(gif, currentUser, currentChannelId, selectedPieceCount);
       renderGameScreen(payload, false);
     });
 
@@ -464,8 +475,9 @@ function renderGameScreen(
       )} (${escapeHtml(topScore.username)})</div>`
     : '';
 
+  const totalPcs = puzzle.pieceCount === 48 ? 48 : 24;
   const initialTimerLabel = existingScore ? formatTime(existingScore.timeMs) : '00.0s';
-  const initialProgressLabel = alreadySolved ? '24 / 24' : '1 / 24';
+  const initialProgressLabel = alreadySolved ? `${totalPcs} / ${totalPcs}` : `1 / ${totalPcs}`;
 
   appEl.innerHTML = `
     <div class="screen">
@@ -580,7 +592,8 @@ function renderGameScreen(
 
 async function renderScoreCardPng(
   scores: ScoreEntry[],
-  media: CanvasImageSource | null
+  media: CanvasImageSource | null,
+  pieceCount = 24
 ): Promise<Blob | null> {
   const w = 640;
   const h = 360;
@@ -623,7 +636,7 @@ async function renderScoreCardPng(
   const rx = 304;
   ctx.fillStyle = '#ffffff';
   ctx.font = '800 24px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('🧩 GIF Puzzle (24 pcs)', rx, 62);
+  ctx.fillText(`🧩 GIF Puzzle (${pieceCount === 48 ? 48 : 24} pcs)`, rx, 62);
 
   ctx.fillStyle = '#aeb7ff';
   ctx.font = '600 14px "Segoe UI", system-ui, sans-serif';
@@ -765,6 +778,7 @@ function showVictoryPanel(
       const res = await sharePuzzleToChat({
         puzzleId: payload.puzzle.id,
         title: payload.puzzle.title,
+        pieceCount: payload.puzzle.pieceCount,
         timeFormatted: formatted,
         scores,
       });
@@ -781,7 +795,7 @@ function showVictoryPanel(
     btn.disabled = true;
     btn.textContent = 'Generating card...';
     const media = activeEngine?.getCurrentMediaSource() ?? null;
-    const blob = await renderScoreCardPng(scores, media);
+    const blob = await renderScoreCardPng(scores, media, payload.puzzle.pieceCount ?? 24);
     btn.disabled = false;
     btn.textContent = '🖼️ Share GIF Thumbnail + Ranking';
     if (!blob) {

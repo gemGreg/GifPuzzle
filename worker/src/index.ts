@@ -57,6 +57,7 @@ interface StoredPuzzle {
   thumbUrl: string;
   width: number;
   height: number;
+  pieceCount: number;
   seed: number;
   channelId: string | null;
   chatMessageId: string | null;
@@ -211,6 +212,7 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
         thumb_url TEXT,
         width INTEGER NOT NULL,
         height INTEGER NOT NULL,
+        piece_count INTEGER NOT NULL DEFAULT 24,
         seed INTEGER NOT NULL,
         channel_id TEXT,
         chat_message_id TEXT,
@@ -265,6 +267,7 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
     'ALTER TABLE puzzles ADD COLUMN is_published INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE puzzles ADD COLUMN is_closed INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE puzzles ADD COLUMN expires_at INTEGER',
+    'ALTER TABLE puzzles ADD COLUMN piece_count INTEGER NOT NULL DEFAULT 24',
     'CREATE INDEX IF NOT EXISTS idx_puzzles_channel_created ON puzzles(channel_id, created_at DESC)',
   ]) {
     try {
@@ -648,6 +651,7 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     thumbUrl?: string;
     width?: number;
     height?: number;
+    pieceCount?: number;
     channelId?: string | null;
     createdById?: string;
     createdByName?: string;
@@ -676,6 +680,8 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
   const seed = seedArray[0] || 1337;
   const now = Date.now();
 
+  const pieceCount = body.pieceCount === 48 ? 48 : 24;
+
   const puzzle: StoredPuzzle = {
     id,
     klipyId: body.klipyId ?? '',
@@ -685,6 +691,7 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     thumbUrl: body.thumbUrl || body.previewUrl || body.mediaUrl,
     width: Math.max(64, Math.min(2048, Number(body.width) || 480)),
     height: Math.max(64, Math.min(2048, Number(body.height) || 360)),
+    pieceCount,
     seed,
     channelId: body.channelId ? body.channelId.slice(0, 64) : null,
     chatMessageId: null,
@@ -701,9 +708,9 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     await env.DB.prepare(
       `INSERT INTO puzzles (
         id, klipy_id, title, media_url, preview_url, thumb_url,
-        width, height, seed, channel_id, chat_message_id, is_published, is_closed, expires_at,
+        width, height, piece_count, seed, channel_id, chat_message_id, is_published, is_closed, expires_at,
         created_by_id, created_by_name, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         puzzle.id,
@@ -714,6 +721,7 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
         puzzle.thumbUrl,
         puzzle.width,
         puzzle.height,
+        puzzle.pieceCount,
         puzzle.seed,
         puzzle.channelId,
         puzzle.chatMessageId,
@@ -790,6 +798,7 @@ async function handleGetChannelPuzzles(env: Env, channelId: string): Promise<Res
        p.preview_url AS previewUrl,
        p.width,
        p.height,
+       COALESCE(p.piece_count, 24) AS pieceCount,
        p.seed,
        p.channel_id AS channelId,
        p.is_closed AS isClosed,
@@ -826,7 +835,7 @@ async function handleGetPuzzle(env: Env, puzzleId: string): Promise<Response> {
   const row = await env.DB.prepare(
     `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
             preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
-            width, height, seed,
+            width, height, COALESCE(piece_count, 24) AS pieceCount, seed,
             channel_id AS channelId, chat_message_id AS chatMessageId,
             is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
             created_by_id AS createdById, created_by_name AS createdByName,
@@ -899,8 +908,9 @@ async function syncDiscordChannelScoreboard(
     lines.push(ended ? '*Challenge ended with no scores.*' : '*Be the first to solve!*');
   }
 
+  const pcs = puzzle.pieceCount === 48 ? 48 : 24;
   const embed: Record<string, unknown> = {
-    title: ended ? '🏁 GIF Puzzle (24 pcs) — Final Results' : '🧩 GIF Puzzle (24 pcs)',
+    title: ended ? `🏁 GIF Puzzle (${pcs} pcs) — Final Results` : `🧩 GIF Puzzle (${pcs} pcs)`,
     description: lines.join('\n'),
     color: ended ? 0x57f287 : 0x5865f2,
     footer: {
@@ -1090,7 +1100,7 @@ async function handleSubmitScore(
   const puzzle = await env.DB.prepare(
     `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
             preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
-            width, height, seed,
+            width, height, COALESCE(piece_count, 24) AS pieceCount, seed,
             channel_id AS channelId, chat_message_id AS chatMessageId,
             is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
             created_by_id AS createdById, created_by_name AS createdByName,
@@ -1172,7 +1182,7 @@ async function handlePublishPuzzle(
   const puzzle = await env.DB.prepare(
     `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
             preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
-            width, height, seed,
+            width, height, COALESCE(piece_count, 24) AS pieceCount, seed,
             channel_id AS channelId, chat_message_id AS chatMessageId,
             is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
             created_by_id AS createdById, created_by_name AS createdByName,
@@ -1231,7 +1241,7 @@ async function handleCancelPuzzle(
   const puzzle = await env.DB.prepare(
     `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
             preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
-            width, height, seed,
+            width, height, COALESCE(piece_count, 24) AS pieceCount, seed,
             channel_id AS channelId, chat_message_id AS chatMessageId,
             is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
             created_by_id AS createdById, created_by_name AS createdByName,

@@ -96,13 +96,14 @@ export class ClassicGifJigsaw {
     this.mediaSrc = mediaSrc;
     this.callbacks = callbacks;
 
-    // Always 24 pieces: 6x4 for landscape/square, 4x6 for portrait
+    // 24 pieces (6x4 / 4x6) or 48 pieces (8x6 / 6x8)
+    const is48 = puzzle.pieceCount === 48;
     if (puzzle.width >= puzzle.height) {
-      this.cols = 6;
-      this.rows = 4;
+      this.cols = is48 ? 8 : 6;
+      this.rows = is48 ? 6 : 4;
     } else {
-      this.cols = 4;
-      this.rows = 6;
+      this.cols = is48 ? 6 : 4;
+      this.rows = is48 ? 8 : 6;
     }
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());

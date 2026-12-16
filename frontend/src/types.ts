@@ -23,6 +23,7 @@ export interface PuzzleRecord {
   previewUrl: string;
   width: number;
   height: number;
+  pieceCount?: number;
   seed: number;
   channelId?: string | null;
   isClosed?: boolean | number;

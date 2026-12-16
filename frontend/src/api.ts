@@ -88,7 +88,8 @@ function localPuzzleKey(id: string): string {
 function createLocalPuzzle(
   gif: GifItem,
   user: UserInfo,
-  channelId: string | null
+  channelId: string | null,
+  pieceCount: number
 ): PuzzlePayload {
   const id = Math.random().toString(36).slice(2, 10);
   const puzzle: PuzzleRecord = {
@@ -99,6 +100,7 @@ function createLocalPuzzle(
     previewUrl: gif.previewUrl,
     width: gif.width,
     height: gif.height,
+    pieceCount,
     seed: Math.floor(Math.random() * 1_000_000_000) || 42,
     channelId,
     createdById: user.id,
@@ -117,7 +119,8 @@ function createLocalPuzzle(
 export async function createPuzzle(
   gif: GifItem,
   user: UserInfo,
-  channelId: string | null
+  channelId: string | null,
+  pieceCount = 24
 ): Promise<PuzzlePayload> {
   try {
     const res = await fetch(`${getApiBase()}/puzzles`, {
@@ -131,6 +134,7 @@ export async function createPuzzle(
         thumbUrl: gif.thumbUrl || gif.previewUrl,
         width: gif.width,
         height: gif.height,
+        pieceCount,
         channelId,
         createdById: user.id,
         createdByName: user.username,
@@ -139,7 +143,7 @@ export async function createPuzzle(
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return (await res.json()) as PuzzlePayload;
   } catch {
-    return createLocalPuzzle(gif, user, channelId);
+    return createLocalPuzzle(gif, user, channelId, pieceCount);
   }
 }
 
