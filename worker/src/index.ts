@@ -51,6 +51,7 @@ interface StoredPuzzle {
   width: number;
   height: number;
   seed: number;
+  channelId: string | null;
   createdById: string;
   createdByName: string;
   createdAt: number;
@@ -83,6 +84,7 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
         width INTEGER NOT NULL,
         height INTEGER NOT NULL,
         seed INTEGER NOT NULL,
+        channel_id TEXT,
         created_by_id TEXT NOT NULL,
         created_by_name TEXT NOT NULL,
         created_at INTEGER NOT NULL
@@ -106,6 +108,19 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
         ON scores(puzzle_id, time_ms ASC)
     `),
   ]);
+  // Migrate existing tables that were created before channel_id existed
+  try {
+    await db.prepare('ALTER TABLE puzzles ADD COLUMN channel_id TEXT').run();
+  } catch {
+    // Column already exists
+  }
+  try {
+    await db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_puzzles_channel_created ON puzzles(channel_id, created_at DESC)')
+      .run();
+  } catch {
+    // Ignore
+  }
   dbSchemaReady = true;
 }
 
@@ -304,6 +319,7 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     previewUrl?: string;
     width?: number;
     height?: number;
+    channelId?: string | null;
     createdById?: string;
     createdByName?: string;
   } | null;
@@ -332,6 +348,7 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     width: Math.max(64, Math.min(2048, Number(body.width) || 480)),
     height: Math.max(64, Math.min(2048, Number(body.height) || 360)),
     seed,
+    channelId: body.channelId ? body.channelId.slice(0, 64) : null,
     createdById: (body.createdById || 'guest').slice(0, 64),
     createdByName: (body.createdByName || 'Guest').slice(0, 64),
     createdAt: now,
@@ -342,8 +359,8 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     await env.DB.prepare(
       `INSERT INTO puzzles (
         id, klipy_id, title, media_url, preview_url,
-        width, height, seed, created_by_id, created_by_name, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        width, height, seed, channel_id, created_by_id, created_by_name, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         puzzle.id,
@@ -354,6 +371,7 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
         puzzle.width,
         puzzle.height,
         puzzle.seed,
+        puzzle.channelId,
         puzzle.createdById,
         puzzle.createdByName,
         puzzle.createdAt
@@ -387,6 +405,53 @@ async function fetchScores(env: Env, puzzleId: string): Promise<StoredScore[]> {
   return results ?? [];
 }
 
+async function handleGetChannelPuzzles(env: Env, channelId: string): Promise<Response> {
+  if (!env.DB) {
+    const items = [...memoryPuzzles.values()]
+      .filter((p) => p.channelId === channelId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 8)
+      .map((p) => {
+        const scores = [...(memoryScores.get(p.id) ?? [])].sort((a, b) => a.timeMs - b.timeMs);
+        return {
+          ...p,
+          playerCount: scores.length,
+          bestTimeMs: scores[0]?.timeMs ?? null,
+          bestUsername: scores[0]?.username ?? null,
+        };
+      });
+    return jsonResponse({ items });
+  }
+
+  await ensureDbSchema(env.DB);
+  const { results } = await env.DB.prepare(
+    `SELECT
+       p.id,
+       p.klipy_id AS klipyId,
+       p.title,
+       p.media_url AS mediaUrl,
+       p.preview_url AS previewUrl,
+       p.width,
+       p.height,
+       p.seed,
+       p.channel_id AS channelId,
+       p.created_by_id AS createdById,
+       p.created_by_name AS createdByName,
+       p.created_at AS createdAt,
+       (SELECT COUNT(*) FROM scores s WHERE s.puzzle_id = p.id) AS playerCount,
+       (SELECT s.time_ms FROM scores s WHERE s.puzzle_id = p.id ORDER BY s.time_ms ASC LIMIT 1) AS bestTimeMs,
+       (SELECT s.username FROM scores s WHERE s.puzzle_id = p.id ORDER BY s.time_ms ASC LIMIT 1) AS bestUsername
+     FROM puzzles p
+     WHERE p.channel_id = ?
+     ORDER BY p.created_at DESC
+     LIMIT 8`
+  )
+    .bind(channelId)
+    .all();
+
+  return jsonResponse({ items: results ?? [] });
+}
+
 async function handleGetPuzzle(env: Env, puzzleId: string): Promise<Response> {
   if (!env.DB) {
     const puzzle = memoryPuzzles.get(puzzleId);
@@ -399,6 +464,7 @@ async function handleGetPuzzle(env: Env, puzzleId: string): Promise<Response> {
   const row = await env.DB.prepare(
     `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
             preview_url AS previewUrl, width, height, seed,
+            channel_id AS channelId,
             created_by_id AS createdById, created_by_name AS createdByName,
             created_at AS createdAt
      FROM puzzles
@@ -549,6 +615,11 @@ export default {
 
       if (path === '/api/puzzles' && request.method === 'POST') {
         return await handleCreatePuzzle(request, env);
+      }
+
+      const channelMatch = path.match(/^\/api\/channels\/([a-zA-Z0-9_-]+)\/puzzles$/);
+      if (channelMatch && request.method === 'GET') {
+        return await handleGetChannelPuzzles(env, channelMatch[1]);
       }
 
       const puzzleMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)$/);

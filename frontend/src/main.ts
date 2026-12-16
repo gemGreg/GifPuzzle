@@ -1,6 +1,7 @@
 import './styles.css';
 import {
   createPuzzle,
+  fetchChannelChallenges,
   fetchPuzzle,
   fetchTrendingGifs,
   getPlayableMediaUrl,
@@ -10,7 +11,13 @@ import {
 import { createDemoAnimator } from './demoGifs';
 import { initDiscord, sharePuzzleToChat } from './discord';
 import { ClassicGifJigsaw } from './jigsaw';
-import type { GifItem, PuzzlePayload, ScoreEntry, UserInfo } from './types';
+import type {
+  ChannelChallengeItem,
+  GifItem,
+  PuzzlePayload,
+  ScoreEntry,
+  UserInfo,
+} from './types';
 
 const appEl = document.getElementById('app')!;
 
@@ -20,6 +27,7 @@ let currentUser: UserInfo = {
   avatarUrl: null,
   isDiscord: false,
 };
+let currentChannelId: string | null = null;
 
 let activeEngine: ClassicGifJigsaw | null = null;
 let timerInterval: number | null = null;
@@ -75,6 +83,26 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function createThumbElement(
+  previewUrl: string,
+  demoUpdaters: Array<(t: number) => void>,
+  width = 300,
+  height = 225
+): HTMLElement {
+  if (previewUrl.startsWith('demo://')) {
+    const animator = createDemoAnimator(previewUrl, width, height);
+    demoUpdaters.push(animator.update);
+    return animator.canvas;
+  }
+  const video = document.createElement('video');
+  video.src = getPlayableMediaUrl(previewUrl);
+  video.autoplay = true;
+  video.loop = true;
+  video.muted = true;
+  video.playsInline = true;
+  return video;
+}
+
 async function renderPickerScreen(initialQuery = ''): Promise<void> {
   cleanupGame();
   cleanupDemoPreviews();
@@ -83,7 +111,7 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     <div class="screen">
       <header class="topbar">
         <div class="topbar-left">
-          <div class="brand">🧩 GifPuzzle <span class="badge">24 pcs • Classic</span></div>
+          <div class="brand">🧩 GIF Puzzle <span class="badge">24 pcs • Classic</span></div>
         </div>
         <div class="topbar-right">
           ${renderUserPill()}
@@ -102,24 +130,21 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
           <button class="btn btn-primary" type="submit">Search</button>
           <button class="btn" type="button" id="trendingBtn">Trending</button>
         </form>
-
-        <form style="display:flex;gap:8px;" id="joinForm">
-          <input
-            class="text-input"
-            id="joinInput"
-            type="text"
-            placeholder="Puzzle code..."
-            style="width:140px;"
-          />
-          <button class="btn" type="submit">Join</button>
-        </form>
       </div>
 
       <div id="bannerSlot"></div>
       <div class="gif-grid-wrap">
-        <div class="gif-grid" id="gifGrid">
-          <div class="empty-state">Loading GIFs...</div>
-        </div>
+        <section id="challengesSection" style="display:none;">
+          <h3 class="section-heading">🏆 Active Challenges in This Channel</h3>
+          <div class="challenges-strip" id="challengesStrip"></div>
+        </section>
+
+        <section>
+          <h3 class="section-heading" id="gifSectionHeading">🎬 Start a New Puzzle</h3>
+          <div class="gif-grid" id="gifGrid">
+            <div class="empty-state">Loading GIFs...</div>
+          </div>
+        </section>
       </div>
     </div>
   `;
@@ -127,14 +152,47 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
   const searchForm = document.getElementById('searchForm') as HTMLFormElement;
   const searchInput = document.getElementById('searchInput') as HTMLInputElement;
   const trendingBtn = document.getElementById('trendingBtn') as HTMLButtonElement;
-  const joinForm = document.getElementById('joinForm') as HTMLFormElement;
-  const joinInput = document.getElementById('joinInput') as HTMLInputElement;
+  const gifSectionHeading = document.getElementById('gifSectionHeading')!;
+
+  const demoUpdaters: Array<(t: number) => void> = [];
+
+  const startDemoLoop = () => {
+    cleanupDemoPreviews();
+    if (demoUpdaters.length === 0) return;
+    const animateDemos = () => {
+      const t = performance.now() / 1000;
+      for (const fn of demoUpdaters) fn(t);
+      demoPreviewRaf = requestAnimationFrame(animateDemos);
+    };
+    demoPreviewRaf = requestAnimationFrame(animateDemos);
+  };
+
+  const loadChallenges = async () => {
+    const challenges = await fetchChannelChallenges(currentChannelId);
+    const section = document.getElementById('challengesSection');
+    const strip = document.getElementById('challengesStrip');
+    if (!section || !strip) return;
+
+    if (challenges.length === 0) {
+      section.style.display = 'none';
+      return;
+    }
+
+    section.style.display = 'block';
+    strip.innerHTML = '';
+    for (const ch of challenges) {
+      strip.appendChild(renderChallengeCard(ch, demoUpdaters));
+    }
+    startDemoLoop();
+  };
 
   const loadGifs = async (query: string) => {
-    cleanupDemoPreviews();
     const grid = document.getElementById('gifGrid')!;
     const bannerSlot = document.getElementById('bannerSlot')!;
     grid.innerHTML = '<div class="empty-state">Searching Klipy...</div>';
+    gifSectionHeading.textContent = query.trim()
+      ? `🔍 Results for "${query.trim()}"`
+      : '🎬 Start a New Puzzle';
 
     const res = query.trim()
       ? await searchKlipyGifs(query, currentUser.id)
@@ -144,14 +202,14 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
       bannerSlot.innerHTML = `
         <div class="banner">
           Klipy API key is not configured yet — showing built-in animated demo puzzles.
-          Add <code>KLIPY_APP_KEY</code> in <code>worker/.dev.vars</code> to enable live Klipy GIF search.
         </div>
       `;
     } else {
       bannerSlot.innerHTML = '';
     }
 
-    renderGifCards(res.items);
+    renderGifCards(res.items, demoUpdaters);
+    startDemoLoop();
   };
 
   searchForm.addEventListener('submit', (e) => {
@@ -164,22 +222,58 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     void loadGifs('');
   });
 
-  joinForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const code = joinInput.value.trim();
-    if (!code) return;
-    const payload = await fetchPuzzle(code);
-    if (!payload) {
-      showToast('Puzzle not found. Check the code and try again.');
-      return;
-    }
-    renderGameScreen(payload);
-  });
-
-  await loadGifs(initialQuery);
+  await Promise.all([loadChallenges(), loadGifs(initialQuery)]);
 }
 
-function renderGifCards(items: GifItem[]): void {
+function renderChallengeCard(
+  ch: ChannelChallengeItem,
+  demoUpdaters: Array<(t: number) => void>
+): HTMLElement {
+  const card = document.createElement('div');
+  card.className = 'challenge-card';
+
+  const thumb = document.createElement('div');
+  thumb.className = 'challenge-thumb';
+  thumb.appendChild(createThumbElement(ch.previewUrl, demoUpdaters, 136, 104));
+
+  const bestText =
+    ch.bestTimeMs !== null && ch.bestUsername
+      ? `🥇 ${formatTime(ch.bestTimeMs)} • ${ch.bestUsername}`
+      : 'Be the first to solve!';
+  const countText =
+    ch.playerCount === 1
+      ? '1 player solved'
+      : `${ch.playerCount} players solved`;
+
+  const meta = document.createElement('div');
+  meta.className = 'challenge-meta';
+  meta.innerHTML = `
+    <div class="challenge-title">${escapeHtml(ch.title)}</div>
+    <div class="challenge-stat">${escapeHtml(bestText)}</div>
+    <div class="challenge-sub">${escapeHtml(countText)}</div>
+  `;
+
+  card.appendChild(thumb);
+  card.appendChild(meta);
+
+  card.addEventListener('click', async () => {
+    card.style.opacity = '0.6';
+    const payload = await fetchPuzzle(ch.id);
+    if (payload) {
+      renderGameScreen(payload);
+    } else {
+      showToast('Could not load challenge.');
+      card.style.opacity = '1';
+    }
+  });
+
+  return card;
+}
+
+function renderGifCards(
+  items: GifItem[],
+  demoUpdaters: Array<(t: number) => void>
+): void {
   const grid = document.getElementById('gifGrid')!;
   if (items.length === 0) {
     grid.innerHTML = '<div class="empty-state">No GIFs found. Try another search!</div>';
@@ -187,25 +281,12 @@ function renderGifCards(items: GifItem[]): void {
   }
 
   grid.innerHTML = '';
-  const demoUpdaters: Array<(t: number) => void> = [];
 
   for (const gif of items) {
     const card = document.createElement('div');
     card.className = 'gif-card';
 
-    if (gif.previewUrl.startsWith('demo://')) {
-      const animator = createDemoAnimator(gif.previewUrl, 300, 225);
-      card.appendChild(animator.canvas);
-      demoUpdaters.push(animator.update);
-    } else {
-      const video = document.createElement('video');
-      video.src = getPlayableMediaUrl(gif.previewUrl);
-      video.autoplay = true;
-      video.loop = true;
-      video.muted = true;
-      video.playsInline = true;
-      card.appendChild(video);
-    }
+    card.appendChild(createThumbElement(gif.previewUrl, demoUpdaters));
 
     const label = document.createElement('div');
     label.className = 'gif-card-label';
@@ -214,20 +295,11 @@ function renderGifCards(items: GifItem[]): void {
 
     card.addEventListener('click', async () => {
       card.style.opacity = '0.6';
-      const payload = await createPuzzle(gif, currentUser);
+      const payload = await createPuzzle(gif, currentUser, currentChannelId);
       renderGameScreen(payload);
     });
 
     grid.appendChild(card);
-  }
-
-  if (demoUpdaters.length > 0) {
-    const animateDemos = () => {
-      const t = performance.now() / 1000;
-      for (const fn of demoUpdaters) fn(t);
-      demoPreviewRaf = requestAnimationFrame(animateDemos);
-    };
-    demoPreviewRaf = requestAnimationFrame(animateDemos);
   }
 }
 
@@ -235,15 +307,22 @@ function renderGameScreen(payload: PuzzlePayload): void {
   cleanupGame();
   cleanupDemoPreviews();
 
-  const { puzzle } = payload;
+  const { puzzle, scores } = payload;
+  const topScore = scores[0] ?? null;
   let ghostEnabled = false;
   let soundEnabled = true;
+
+  const targetPillHtml = topScore
+    ? `<div class="stat-pill" title="Fastest solve on this GIF">🏆 ${formatTime(
+        topScore.timeMs
+      )} (${escapeHtml(topScore.username)})</div>`
+    : '';
 
   appEl.innerHTML = `
     <div class="screen">
       <header class="topbar">
         <div class="topbar-left">
-          <button class="btn" id="backBtn">← GIFs</button>
+          <button class="btn" id="backBtn">← New GIF</button>
           <span class="puzzle-title" title="${escapeHtml(puzzle.title)}">${escapeHtml(
     puzzle.title
   )}</span>
@@ -252,13 +331,14 @@ function renderGameScreen(payload: PuzzlePayload): void {
         <div class="topbar-center">
           <div class="stat-pill">⏱️ <span id="timerText">00.0s</span></div>
           <div class="stat-pill">🧩 <span id="progressText">1 / 24</span></div>
+          ${targetPillHtml}
         </div>
 
         <div class="topbar-right">
           <button class="btn" id="ghostBtn" title="Toggle faint guide">Preview</button>
           <button class="btn" id="tidyBtn" title="Move loose pieces to edges">Tidy</button>
           <button class="btn btn-active" id="soundBtn" title="Toggle snap sound">🔊</button>
-          <button class="btn btn-primary" id="shareBtn">Share</button>
+          <button class="btn btn-primary" id="shareBtn">🏆 Challenge</button>
         </div>
       </header>
 
@@ -324,11 +404,12 @@ function renderGameScreen(payload: PuzzlePayload): void {
     const res = await sharePuzzleToChat({
       puzzleId: puzzle.id,
       title: puzzle.title,
+      scores: payload.scores,
     });
     showToast(
       res.method === 'discord'
-        ? 'Shared puzzle to Discord!'
-        : `Copied puzzle link (code: ${puzzle.id})`
+        ? 'Challenge link opened for Discord chat!'
+        : 'Challenge link copied to clipboard!'
     );
   });
 
@@ -369,29 +450,47 @@ function showVictoryModal(
           })
           .join('');
 
+  const shareLabel =
+    scores.length > 1 ? '🏆 Share Ranking in Chat' : '🏆 Open Challenge in Chat';
+
   const modal = document.createElement('div');
   modal.className = 'modal-backdrop';
   modal.innerHTML = `
     <div class="modal-card">
       <div class="modal-header">
-        <h2>🎉 Puzzle Solved!</h2>
-        <div class="solve-time-big">${formatted}</div>
-        <div style="font-size:13px;color:var(--text-muted);margin-top:4px;">
-          ${isPersonalBest ? 'New Personal Best! ' : ''}Rank #${rank || 1} • Code: <strong>${escapeHtml(
-    payload.puzzle.id
-  )}</strong>
+        <div class="modal-thumb" id="victoryThumb"></div>
+        <div class="modal-header-info">
+          <h2>🎉 Solved!</h2>
+          <div class="solve-time-big">${formatted}</div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
+            ${isPersonalBest ? 'New Personal Best • ' : ''}Rank #${rank || 1} of ${
+    scores.length || 1
+  }
+          </div>
         </div>
       </div>
 
       <div class="leaderboard">${rowsHtml}</div>
 
       <div class="modal-actions">
-        <button class="btn btn-primary" id="victoryShareBtn">Share Result to Chat</button>
+        <button class="btn btn-primary" id="victoryShareBtn" style="flex:1 1 100%;">${shareLabel}</button>
         <button class="btn" id="replayBtn">Play Again</button>
         <button class="btn" id="newGifBtn">New GIF</button>
       </div>
     </div>
   `;
+
+  const thumbSlot = modal.querySelector('#victoryThumb')!;
+  const demoUpdaters: Array<(t: number) => void> = [];
+  thumbSlot.appendChild(createThumbElement(payload.puzzle.previewUrl, demoUpdaters, 192, 148));
+  if (demoUpdaters.length > 0) {
+    const loop = () => {
+      const t = performance.now() / 1000;
+      for (const fn of demoUpdaters) fn(t);
+      demoPreviewRaf = requestAnimationFrame(loop);
+    };
+    demoPreviewRaf = requestAnimationFrame(loop);
+  }
 
   stage.appendChild(modal);
 
@@ -400,11 +499,12 @@ function showVictoryModal(
       puzzleId: payload.puzzle.id,
       title: payload.puzzle.title,
       timeFormatted: formatted,
+      scores,
     });
     showToast(
       res.method === 'discord'
-        ? 'Result shared to Discord chat!'
-        : 'Result & puzzle link copied to clipboard!'
+        ? 'Challenge & ranking sent to Discord chat!'
+        : 'Challenge & ranking copied to clipboard!'
     );
   });
 
@@ -421,8 +521,9 @@ async function bootstrap(): Promise<void> {
   appEl.innerHTML = '<div class="empty-state">Connecting to Discord...</div>';
 
   try {
-    const { user, initialPuzzleId } = await initDiscord();
+    const { user, channelId, initialPuzzleId } = await initDiscord();
     currentUser = user;
+    currentChannelId = channelId;
 
     if (initialPuzzleId) {
       const payload = await fetchPuzzle(initialPuzzleId);

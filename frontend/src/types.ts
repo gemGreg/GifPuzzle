@@ -23,9 +23,16 @@ export interface PuzzleRecord {
   width: number;
   height: number;
   seed: number;
+  channelId?: string | null;
   createdById: string;
   createdByName: string;
   createdAt: number;
+}
+
+export interface ChannelChallengeItem extends PuzzleRecord {
+  playerCount: number;
+  bestTimeMs: number | null;
+  bestUsername: string | null;
 }
 
 export interface ScoreEntry {

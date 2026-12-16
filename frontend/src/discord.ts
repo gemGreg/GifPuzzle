@@ -1,5 +1,5 @@
 import { DiscordSDK } from '@discord/embedded-app-sdk';
-import type { UserInfo } from './types';
+import type { ScoreEntry, UserInfo } from './types';
 
 let discordSdk: DiscordSDK | null = null;
 
@@ -41,6 +41,7 @@ function getOrCreateLocalUser(): UserInfo {
 
 export interface DiscordInitResult {
   user: UserInfo;
+  channelId: string | null;
   initialPuzzleId: string | null;
 }
 
@@ -51,6 +52,7 @@ export async function initDiscord(): Promise<DiscordInitResult> {
   if (!isRunningInDiscord()) {
     return {
       user: getOrCreateLocalUser(),
+      channelId: 'local-channel',
       initialPuzzleId: queryPuzzleId,
     };
   }
@@ -90,7 +92,7 @@ export async function initDiscord(): Promise<DiscordInitResult> {
     : null;
 
   const customId =
-    (discordSdk as unknown as { customId?: string | null }).customId ??
+    discordSdk.customId ??
     urlParams.get('custom_id') ??
     queryPuzzleId;
 
@@ -101,34 +103,67 @@ export async function initDiscord(): Promise<DiscordInitResult> {
       avatarUrl,
       isDiscord: true,
     },
+    channelId: discordSdk.channelId ?? null,
     initialPuzzleId: customId || null,
   };
+}
+
+function formatLeaderboardTime(ms: number): string {
+  const totalSec = ms / 1000;
+  const mins = Math.floor(totalSec / 60);
+  const secs = (totalSec % 60).toFixed(1).padStart(4, '0');
+  return mins > 0 ? `${mins}:${secs}` : `${secs}s`;
+}
+
+function buildChallengeMessage(options: {
+  title: string;
+  timeFormatted?: string;
+  scores?: ScoreEntry[];
+}): string {
+  const medals = ['🥇', '🥈', '🥉'];
+  const lines: string[] = [];
+
+  lines.push(`🧩 **GIF Puzzle Challenge** — "${options.title}" (24 pcs)`);
+
+  if (options.scores && options.scores.length > 0) {
+    const top = options.scores.slice(0, 5);
+    top.forEach((s, idx) => {
+      const prefix = medals[idx] ?? `#${idx + 1}`;
+      lines.push(`${prefix} **${s.username}** — ${formatLeaderboardTime(s.timeMs)}`);
+    });
+    if (options.scores.length > 5) {
+      lines.push(`…and ${options.scores.length - 5} more players`);
+    }
+    lines.push('');
+    lines.push('Can you beat the #1 time? Open the challenge to play this exact GIF!');
+  } else if (options.timeFormatted) {
+    lines.push(`⏱️ Solved in **${options.timeFormatted}** — can you beat my time?`);
+  } else {
+    lines.push('Can you solve this animated 24-piece GIF faster? Open to play!');
+  }
+
+  return lines.join('\n');
 }
 
 export async function sharePuzzleToChat(options: {
   puzzleId: string;
   title: string;
   timeFormatted?: string;
+  scores?: ScoreEntry[];
 }): Promise<{ shared: boolean; method: 'discord' | 'clipboard'; message: string }> {
-  const message = options.timeFormatted
-    ? `🧩 I solved "${options.title}" (24 pcs) in ${options.timeFormatted}! Can you beat my time?`
-    : `🧩 Try this 24-piece GIF puzzle: "${options.title}"!`;
+  const message = buildChallengeMessage(options);
 
   if (discordSdk) {
     try {
-      const shareCmd = (
-        discordSdk.commands as unknown as {
-          shareLink?: (args: { message: string; custom_id?: string }) => Promise<{ success: boolean }>;
-        }
-      ).shareLink;
-
-      if (shareCmd) {
-        const res = await shareCmd({
-          message,
-          custom_id: options.puzzleId,
-        });
-        return { shared: Boolean(res?.success), method: 'discord', message };
-      }
+      const res = await discordSdk.commands.shareLink({
+        message,
+        custom_id: options.puzzleId,
+      });
+      return {
+        shared: Boolean(res?.success || res?.didSendMessage || res?.didCopyLink),
+        method: 'discord',
+        message,
+      };
     } catch {
       // Fall through to clipboard copy
     }

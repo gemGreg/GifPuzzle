@@ -1,6 +1,7 @@
 import { DEMO_GIFS } from './demoGifs';
 import { getApiBase } from './discord';
 import type {
+  ChannelChallengeItem,
   GifItem,
   PuzzlePayload,
   PuzzleRecord,
@@ -69,7 +70,11 @@ function localPuzzleKey(id: string): string {
   return `gifpuzzle_local_puzzle_${id}`;
 }
 
-function createLocalPuzzle(gif: GifItem, user: UserInfo): PuzzlePayload {
+function createLocalPuzzle(
+  gif: GifItem,
+  user: UserInfo,
+  channelId: string | null
+): PuzzlePayload {
   const id = Math.random().toString(36).slice(2, 10);
   const puzzle: PuzzleRecord = {
     id,
@@ -80,6 +85,7 @@ function createLocalPuzzle(gif: GifItem, user: UserInfo): PuzzlePayload {
     width: gif.width,
     height: gif.height,
     seed: Math.floor(Math.random() * 1_000_000_000) || 42,
+    channelId,
     createdById: user.id,
     createdByName: user.username,
     createdAt: Date.now(),
@@ -93,7 +99,11 @@ function createLocalPuzzle(gif: GifItem, user: UserInfo): PuzzlePayload {
   return payload;
 }
 
-export async function createPuzzle(gif: GifItem, user: UserInfo): Promise<PuzzlePayload> {
+export async function createPuzzle(
+  gif: GifItem,
+  user: UserInfo,
+  channelId: string | null
+): Promise<PuzzlePayload> {
   try {
     const res = await fetch(`${getApiBase()}/puzzles`, {
       method: 'POST',
@@ -105,6 +115,7 @@ export async function createPuzzle(gif: GifItem, user: UserInfo): Promise<Puzzle
         previewUrl: gif.previewUrl,
         width: gif.width,
         height: gif.height,
+        channelId,
         createdById: user.id,
         createdByName: user.username,
       }),
@@ -112,7 +123,23 @@ export async function createPuzzle(gif: GifItem, user: UserInfo): Promise<Puzzle
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return (await res.json()) as PuzzlePayload;
   } catch {
-    return createLocalPuzzle(gif, user);
+    return createLocalPuzzle(gif, user, channelId);
+  }
+}
+
+export async function fetchChannelChallenges(
+  channelId: string | null
+): Promise<ChannelChallengeItem[]> {
+  if (!channelId) return [];
+  try {
+    const res = await fetch(
+      `${getApiBase()}/channels/${encodeURIComponent(channelId)}/puzzles`
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as { items?: ChannelChallengeItem[] };
+    return Array.isArray(data.items) ? data.items : [];
+  } catch {
+    return [];
   }
 }
 
