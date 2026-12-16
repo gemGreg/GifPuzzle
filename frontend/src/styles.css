@@ -1,4 +1,5 @@
 :root {
+  --bg-outer: #111214;
   --bg-dark: #1e1f22;
   --bg-panel: #2b2d31;
   --bg-elevated: #313338;
@@ -11,6 +12,18 @@
   --yellow: #fee75c;
   --danger: #ed4245;
   --radius: 10px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg-outer: #e3e5e8;
+    --bg-dark: #f2f3f5;
+    --bg-panel: #ffffff;
+    --bg-elevated: #ebedef;
+    --border: rgba(0, 0, 0, 0.1);
+    --text-main: #060607;
+    --text-muted: #4e5058;
+  }
 }
 
 * {
@@ -335,12 +348,36 @@ input {
   text-overflow: ellipsis;
 }
 
-.board-stage {
-  position: relative;
+.board-shell {
   flex: 1;
   width: 100%;
+  display: flex;
+  justify-content: center;
+  background: var(--bg-outer);
+  overflow: hidden;
+}
+
+.board-stage {
+  position: relative;
+  width: 80%;
+  max-width: 1280px;
+  height: 100%;
+  background: var(--bg-dark);
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  box-shadow: 0 0 36px rgba(0, 0, 0, 0.35);
   overflow: hidden;
   touch-action: none;
+}
+
+@media (max-width: 768px) {
+  .board-stage {
+    width: 100%;
+    max-width: none;
+    border-left: none;
+    border-right: none;
+    box-shadow: none;
+  }
 }
 
 .board-canvas {

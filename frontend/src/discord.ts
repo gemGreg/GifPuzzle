@@ -2,6 +2,7 @@ import { DiscordSDK } from '@discord/embedded-app-sdk';
 import type { ScoreEntry, UserInfo } from './types';
 
 let discordSdk: DiscordSDK | null = null;
+let discordAccessToken: string | null = null;
 
 export function isRunningInDiscord(): boolean {
   const params = new URLSearchParams(window.location.search);
@@ -84,6 +85,7 @@ export async function initDiscord(): Promise<DiscordInitResult> {
   }
 
   const { access_token } = (await tokenRes.json()) as { access_token: string };
+  discordAccessToken = access_token;
   const auth = await discordSdk.commands.authenticate({ access_token });
 
   const u = auth.user;
@@ -180,4 +182,47 @@ export async function sharePuzzleToChat(options: {
   } catch {
     return { shared: false, method: 'clipboard', message: clipText };
   }
+}
+
+export async function shareScoreCardImage(
+  pngBlob: Blob
+): Promise<{ shared: boolean; method: 'discord' | 'download'; error?: string }> {
+  if (discordSdk && discordAccessToken) {
+    try {
+      const form = new FormData();
+      form.append('file', pngBlob, 'gifpuzzle-score.png');
+
+      const uploadRes = await fetch(`${getApiBase()}/share-card`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${discordAccessToken}`,
+        },
+        body: form,
+      });
+
+      if (!uploadRes.ok) {
+        const detail = await uploadRes.text();
+        return { shared: false, method: 'discord', error: detail };
+      }
+
+      const { mediaUrl } = (await uploadRes.json()) as { mediaUrl: string };
+      await discordSdk.commands.openShareMomentDialog({ mediaUrl });
+      return { shared: true, method: 'discord' };
+    } catch (err) {
+      return {
+        shared: false,
+        method: 'discord',
+        error: err instanceof Error ? err.message : 'Share failed',
+      };
+    }
+  }
+
+  // Browser dev fallback: download the generated PNG card
+  const url = URL.createObjectURL(pngBlob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'gifpuzzle-score.png';
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { shared: true, method: 'download' };
 }

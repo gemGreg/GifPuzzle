@@ -9,7 +9,7 @@ import {
   submitScore,
 } from './api';
 import { createDemoAnimator } from './demoGifs';
-import { initDiscord, sharePuzzleToChat } from './discord';
+import { initDiscord, sharePuzzleToChat, shareScoreCardImage } from './discord';
 import { ClassicGifJigsaw } from './jigsaw';
 import type {
   ChannelChallengeItem,
@@ -32,6 +32,7 @@ let currentChannelId: string | null = null;
 let activeEngine: ClassicGifJigsaw | null = null;
 let timerInterval: number | null = null;
 let demoPreviewRaf = 0;
+let searchDebounceTimer: number | null = null;
 
 function formatTime(ms: number): string {
   const totalSec = ms / 1000;
@@ -65,6 +66,10 @@ function cleanupDemoPreviews(): void {
   if (demoPreviewRaf) {
     cancelAnimationFrame(demoPreviewRaf);
     demoPreviewRaf = 0;
+  }
+  if (searchDebounceTimer !== null) {
+    window.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
   }
 }
 
@@ -186,9 +191,14 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     startDemoLoop();
   };
 
+  let latestSearchId = 0;
+
   const loadGifs = async (query: string) => {
-    const grid = document.getElementById('gifGrid')!;
-    const bannerSlot = document.getElementById('bannerSlot')!;
+    const requestId = ++latestSearchId;
+    const grid = document.getElementById('gifGrid');
+    const bannerSlot = document.getElementById('bannerSlot');
+    if (!grid || !bannerSlot) return;
+
     grid.innerHTML = '<div class="empty-state">Searching Klipy...</div>';
     gifSectionHeading.textContent = query.trim()
       ? `🔍 Results for "${query.trim()}"`
@@ -197,6 +207,9 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     const res = query.trim()
       ? await searchKlipyGifs(query, currentUser.id)
       : await fetchTrendingGifs(currentUser.id);
+
+    // Ignore stale responses if the user already typed something newer
+    if (requestId !== latestSearchId) return;
 
     if (!res.configured) {
       bannerSlot.innerHTML = `
@@ -212,12 +225,31 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     startDemoLoop();
   };
 
+  searchInput.addEventListener('input', () => {
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer);
+    }
+    const query = searchInput.value;
+    searchDebounceTimer = window.setTimeout(() => {
+      searchDebounceTimer = null;
+      void loadGifs(query);
+    }, 300);
+  });
+
   searchForm.addEventListener('submit', (e) => {
     e.preventDefault();
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
     void loadGifs(searchInput.value);
   });
 
   trendingBtn.addEventListener('click', () => {
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
     searchInput.value = '';
     void loadGifs('');
   });
@@ -260,7 +292,7 @@ function renderChallengeCard(
     card.style.opacity = '0.6';
     const payload = await fetchPuzzle(ch.id);
     if (payload) {
-      renderGameScreen(payload);
+      renderGameScreen(payload, true);
     } else {
       showToast('Could not load challenge.');
       card.style.opacity = '1';
@@ -296,14 +328,14 @@ function renderGifCards(
     card.addEventListener('click', async () => {
       card.style.opacity = '0.6';
       const payload = await createPuzzle(gif, currentUser, currentChannelId);
-      renderGameScreen(payload);
+      renderGameScreen(payload, false);
     });
 
     grid.appendChild(card);
   }
 }
 
-function renderGameScreen(payload: PuzzlePayload): void {
+function renderGameScreen(payload: PuzzlePayload, isJoinedChallenge: boolean): void {
   cleanupGame();
   cleanupDemoPreviews();
 
@@ -317,6 +349,10 @@ function renderGameScreen(payload: PuzzlePayload): void {
         topScore.timeMs
       )} (${escapeHtml(topScore.username)})</div>`
     : '';
+
+  const challengeBtnHtml = isJoinedChallenge
+    ? ''
+    : '<button class="btn btn-primary" id="shareBtn">🏆 Challenge</button>';
 
   appEl.innerHTML = `
     <div class="screen">
@@ -335,16 +371,17 @@ function renderGameScreen(payload: PuzzlePayload): void {
         </div>
 
         <div class="topbar-right">
-          <button class="btn" id="ghostBtn" title="Toggle faint guide">Preview</button>
-          <button class="btn" id="tidyBtn" title="Move loose pieces to edges">Tidy</button>
+          <button class="btn" id="ghostBtn" title="Show full GIF preview">Preview</button>
           <button class="btn btn-active" id="soundBtn" title="Toggle snap sound">🔊</button>
-          <button class="btn btn-primary" id="shareBtn">🏆 Challenge</button>
+          ${challengeBtnHtml}
         </div>
       </header>
 
-      <main class="board-stage" id="boardStage">
-        <canvas class="board-canvas" id="boardCanvas"></canvas>
-      </main>
+      <div class="board-shell">
+        <main class="board-stage" id="boardStage">
+          <canvas class="board-canvas" id="boardCanvas"></canvas>
+        </main>
+      </div>
     </div>
   `;
 
@@ -352,9 +389,8 @@ function renderGameScreen(payload: PuzzlePayload): void {
   const timerText = document.getElementById('timerText')!;
   const progressText = document.getElementById('progressText')!;
   const ghostBtn = document.getElementById('ghostBtn')!;
-  const tidyBtn = document.getElementById('tidyBtn')!;
   const soundBtn = document.getElementById('soundBtn')!;
-  const shareBtn = document.getElementById('shareBtn')!;
+  const shareBtn = document.getElementById('shareBtn');
   const backBtn = document.getElementById('backBtn')!;
 
   const mediaSrc = getPlayableMediaUrl(puzzle.mediaUrl);
@@ -363,6 +399,10 @@ function renderGameScreen(payload: PuzzlePayload): void {
     onProgress: (largestGroup, totalPieces, groupCount) => {
       progressText.textContent = `${largestGroup} / ${totalPieces} (${groupCount} groups)`;
     },
+    onPreviewChange: (showing) => {
+      ghostEnabled = showing;
+      ghostBtn.classList.toggle('btn-active', showing);
+    },
     onSolved: async (elapsedMs) => {
       if (timerInterval !== null) {
         window.clearInterval(timerInterval);
@@ -370,7 +410,14 @@ function renderGameScreen(payload: PuzzlePayload): void {
       }
       timerText.textContent = formatTime(elapsedMs);
       const result = await submitScore(puzzle.id, currentUser, elapsedMs);
-      showVictoryModal(payload, elapsedMs, result.scores, result.rank, result.isPersonalBest);
+      showVictoryModal(
+        payload,
+        elapsedMs,
+        result.scores,
+        result.rank,
+        result.isPersonalBest,
+        isJoinedChallenge
+      );
     },
     onError: (msg) => {
       showToast(msg);
@@ -384,13 +431,7 @@ function renderGameScreen(payload: PuzzlePayload): void {
   }, 100);
 
   ghostBtn.addEventListener('click', () => {
-    ghostEnabled = !ghostEnabled;
-    activeEngine?.setShowGhost(ghostEnabled);
-    ghostBtn.classList.toggle('btn-active', ghostEnabled);
-  });
-
-  tidyBtn.addEventListener('click', () => {
-    activeEngine?.tidyLoosePieces();
+    activeEngine?.setShowGhost(!ghostEnabled);
   });
 
   soundBtn.addEventListener('click', () => {
@@ -400,22 +441,106 @@ function renderGameScreen(payload: PuzzlePayload): void {
     soundBtn.classList.toggle('btn-active', soundEnabled);
   });
 
-  shareBtn.addEventListener('click', async () => {
-    const res = await sharePuzzleToChat({
-      puzzleId: puzzle.id,
-      title: puzzle.title,
-      scores: payload.scores,
+  if (shareBtn) {
+    shareBtn.addEventListener('click', async () => {
+      const res = await sharePuzzleToChat({
+        puzzleId: puzzle.id,
+        title: puzzle.title,
+        scores: payload.scores,
+      });
+      showToast(
+        res.method === 'discord'
+          ? 'Challenge link opened for Discord chat!'
+          : 'Challenge link copied to clipboard!'
+      );
     });
-    showToast(
-      res.method === 'discord'
-        ? 'Challenge link opened for Discord chat!'
-        : 'Challenge link copied to clipboard!'
-    );
-  });
+  }
 
   backBtn.addEventListener('click', () => {
     void renderPickerScreen();
   });
+}
+
+async function renderScoreCardPng(
+  title: string,
+  scores: ScoreEntry[],
+  media: CanvasImageSource | null
+): Promise<Blob | null> {
+  const w = 640;
+  const h = 360;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+
+  // Discord dark gradient card
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#1e1f22');
+  bg.addColorStop(1, '#262340');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Left: GIF thumbnail frame
+  const thumbX = 28;
+  const thumbY = 34;
+  const thumbW = 246;
+  const thumbH = 246;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(thumbX, thumbY, thumbW, thumbH, 16);
+  ctx.clip();
+  ctx.fillStyle = '#111214';
+  ctx.fillRect(thumbX, thumbY, thumbW, thumbH);
+  if (media) {
+    ctx.drawImage(media, thumbX, thumbY, thumbW, thumbH);
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = '#57f287';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(thumbX, thumbY, thumbW, thumbH, 16);
+  ctx.stroke();
+
+  // Caption under thumbnail
+  ctx.fillStyle = '#b5bac1';
+  ctx.font = '600 14px "Segoe UI", system-ui, sans-serif';
+  const shortTitle = title.length > 26 ? `${title.slice(0, 25)}…` : title;
+  ctx.fillText(shortTitle, thumbX, thumbY + thumbH + 26);
+
+  // Right: Title & Live Ranking
+  const rx = 304;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 24px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText('🧩 GIF Puzzle (24 pcs)', rx, 62);
+
+  ctx.fillStyle = '#aeb7ff';
+  ctx.font = '600 14px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText('LEADERBOARD', rx, 92);
+
+  const medals = ['🥇', '🥈', '🥉'];
+  const top = scores.slice(0, 5);
+  top.forEach((s, idx) => {
+    const y = 114 + idx * 42;
+    ctx.fillStyle = idx === 0 ? 'rgba(88, 101, 242, 0.28)' : 'rgba(255, 255, 255, 0.06)';
+    ctx.beginPath();
+    ctx.roundRect(rx, y, 308, 34, 8);
+    ctx.fill();
+
+    ctx.fillStyle = '#f2f3f5';
+    ctx.font = '600 15px "Segoe UI", system-ui, sans-serif';
+    const label = `${medals[idx] ?? `#${idx + 1}`} ${s.username.slice(0, 16)}`;
+    ctx.fillText(label, rx + 12, y + 22);
+
+    ctx.fillStyle = '#57f287';
+    ctx.font = '700 15px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(formatTime(s.timeMs), rx + 296, y + 22);
+    ctx.textAlign = 'left';
+  });
+
+  return new Promise((resolve) => c.toBlob((blob) => resolve(blob), 'image/png'));
 }
 
 function showVictoryModal(
@@ -423,7 +548,8 @@ function showVictoryModal(
   elapsedMs: number,
   scores: ScoreEntry[],
   rank: number,
-  isPersonalBest: boolean
+  isPersonalBest: boolean,
+  isJoinedChallenge: boolean
 ): void {
   const stage = document.getElementById('boardStage');
   if (!stage) return;
@@ -474,6 +600,7 @@ function showVictoryModal(
 
       <div class="modal-actions">
         <button class="btn btn-primary" id="victoryShareBtn" style="flex:1 1 100%;">${shareLabel}</button>
+        <button class="btn" id="shareCardImgBtn" style="flex:1 1 100%;">🖼️ Share GIF Thumbnail + Ranking</button>
         <button class="btn" id="replayBtn">Play Again</button>
         <button class="btn" id="newGifBtn">New GIF</button>
       </div>
@@ -508,8 +635,32 @@ function showVictoryModal(
     );
   });
 
+  modal.querySelector('#shareCardImgBtn')!.addEventListener('click', async () => {
+    const btn = modal.querySelector('#shareCardImgBtn') as HTMLButtonElement;
+    btn.disabled = true;
+    btn.textContent = 'Generating card...';
+    const media = activeEngine?.getCurrentMediaSource() ?? null;
+    const blob = await renderScoreCardPng(payload.puzzle.title, scores, media);
+    btn.disabled = false;
+    btn.textContent = '🖼️ Share GIF Thumbnail + Ranking';
+    if (!blob) {
+      showToast('Could not generate score card.');
+      return;
+    }
+    const res = await shareScoreCardImage(blob);
+    if (res.shared) {
+      showToast(
+        res.method === 'discord'
+          ? 'Score card opened in Discord share dialog!'
+          : 'Score card PNG downloaded!'
+      );
+    } else {
+      showToast('Could not upload score card to Discord.');
+    }
+  });
+
   modal.querySelector('#replayBtn')!.addEventListener('click', () => {
-    renderGameScreen({ puzzle: payload.puzzle, scores });
+    renderGameScreen({ puzzle: payload.puzzle, scores }, isJoinedChallenge);
   });
 
   modal.querySelector('#newGifBtn')!.addEventListener('click', () => {
@@ -528,7 +679,7 @@ async function bootstrap(): Promise<void> {
     if (initialPuzzleId) {
       const payload = await fetchPuzzle(initialPuzzleId);
       if (payload) {
-        renderGameScreen(payload);
+        renderGameScreen(payload, true);
         return;
       }
       showToast('Shared puzzle not found — pick a GIF to start a new one!');

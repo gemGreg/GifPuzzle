@@ -229,6 +229,51 @@ async function handleDiscordToken(request: Request, env: Env): Promise<Response>
   return jsonResponse({ access_token: tokenData.access_token });
 }
 
+async function handleShareCardUpload(request: Request, env: Env): Promise<Response> {
+  if (!env.DISCORD_CLIENT_ID) {
+    return jsonResponse({ error: 'DISCORD_CLIENT_ID is not configured.' }, 500);
+  }
+  const authHeader = request.headers.get('Authorization');
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return jsonResponse({ error: 'Missing Discord user Bearer token.' }, 401);
+  }
+
+  const formData = await request.formData();
+  const file = formData.get('file');
+  if (!file || typeof file === 'string') {
+    return jsonResponse({ error: 'Missing PNG file.' }, 400);
+  }
+
+  const upstreamForm = new FormData();
+  upstreamForm.append('file', file, 'gifpuzzle-score.png');
+
+  const discordRes = await fetch(
+    `https://discord.com/api/v10/applications/${encodeURIComponent(
+      env.DISCORD_CLIENT_ID
+    )}/attachment`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: authHeader,
+      },
+      body: upstreamForm,
+    }
+  );
+
+  if (!discordRes.ok) {
+    const detail = await discordRes.text();
+    return jsonResponse({ error: 'Discord attachment upload failed.', detail }, 502);
+  }
+
+  const data = (await discordRes.json()) as { attachment?: { url?: string } };
+  const mediaUrl = data?.attachment?.url;
+  if (!mediaUrl) {
+    return jsonResponse({ error: 'Discord response missing attachment URL.' }, 502);
+  }
+
+  return jsonResponse({ mediaUrl });
+}
+
 async function handleKlipyGifs(
   request: Request,
   env: Env,
@@ -599,6 +644,10 @@ export default {
 
       if (path === '/api/token' && request.method === 'POST') {
         return await handleDiscordToken(request, env);
+      }
+
+      if (path === '/api/share-card' && request.method === 'POST') {
+        return await handleShareCardUpload(request, env);
       }
 
       if (path === '/api/gifs/trending' && request.method === 'GET') {

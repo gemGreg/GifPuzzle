@@ -28,6 +28,7 @@ interface JigsawPiece {
 export interface JigsawCallbacks {
   onProgress: (connectedPieces: number, totalPieces: number, groupCount: number) => void;
   onSolved: (elapsedMs: number) => void;
+  onPreviewChange?: (showing: boolean) => void;
   onReady?: () => void;
   onError?: (message: string) => void;
 }
@@ -111,6 +112,11 @@ export class ClassicGifJigsaw {
 
   public setShowGhost(enabled: boolean): void {
     this.showGhost = enabled;
+    this.callbacks.onPreviewChange?.(enabled);
+  }
+
+  public getCurrentMediaSource(): CanvasImageSource | null {
+    return this.getMediaSource();
   }
 
   public setSoundEnabled(enabled: boolean): void {
@@ -431,6 +437,12 @@ export class ClassicGifJigsaw {
   private onPointerDown = (e: PointerEvent): void => {
     if (this.solved || this.dragPointerId !== null) return;
 
+    // Clicking anywhere while Preview overlay is open closes Preview cleanly
+    if (this.showGhost) {
+      this.setShowGhost(false);
+      return;
+    }
+
     if (this.video && this.video.paused) {
       this.video.play().catch(() => {});
     }
@@ -694,21 +706,12 @@ export class ClassicGifJigsaw {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.boardW, this.boardH);
 
-    ctx.fillStyle = '#1e1f22';
+    const isLight =
+      window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+    ctx.fillStyle = isLight ? '#f2f3f5' : '#1e1f22';
     ctx.fillRect(0, 0, this.boardW, this.boardH);
 
     const media = this.getMediaSource();
-
-    // Optional faint ghost preview in the center
-    if (this.showGhost && media && !this.solved) {
-      ctx.save();
-      ctx.globalAlpha = 0.2;
-      ctx.drawImage(media, this.guideX, this.guideY, this.puzzleW, this.puzzleH);
-      ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-      ctx.setLineDash([6, 6]);
-      ctx.strokeRect(this.guideX, this.guideY, this.puzzleW, this.puzzleH);
-      ctx.restore();
-    }
 
     // Completed puzzle celebration view
     if (this.solved && media) {
@@ -762,6 +765,45 @@ export class ClassicGifJigsaw {
       }
       ctx.stroke(piece.path);
 
+      ctx.restore();
+    }
+
+    // Crisp, fully visible Preview overlay centered ON TOP of the pieces
+    if (this.showGhost && media && !this.solved) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.fillRect(0, 0, this.boardW, this.boardH);
+
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+      ctx.shadowBlur = 32;
+      ctx.beginPath();
+      ctx.roundRect(this.guideX, this.guideY, this.puzzleW, this.puzzleH, 14);
+      ctx.save();
+      ctx.clip();
+      ctx.drawImage(media, this.guideX, this.guideY, this.puzzleW, this.puzzleH);
+      ctx.restore();
+
+      ctx.shadowColor = 'transparent';
+      ctx.strokeStyle = '#5865f2';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // Subtle hint pill below preview
+      const hint = 'Click anywhere to hide preview';
+      ctx.font = '600 13px "gg sans", "Segoe UI", system-ui, sans-serif';
+      const textW = ctx.measureText(hint).width;
+      const pillW = textW + 26;
+      const pillH = 28;
+      const pillX = (this.boardW - pillW) / 2;
+      const pillY = Math.min(this.boardH - pillH - 12, this.guideY + this.puzzleH + 14);
+      ctx.fillStyle = 'rgba(17, 18, 20, 0.88)';
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 999);
+      ctx.fill();
+      ctx.fillStyle = '#f2f3f5';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(hint, this.boardW / 2, pillY + pillH / 2);
       ctx.restore();
     }
   }
