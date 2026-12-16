@@ -1,0 +1,5 @@
+# Copy this file to .dev.vars for local wrangler dev
+# For production, set these using: wrangler secret put <KEY>
+DISCORD_CLIENT_ID=your_discord_application_client_id
+DISCORD_CLIENT_SECRET=your_discord_application_client_secret
+KLIPY_APP_KEY=your_klipy_app_key

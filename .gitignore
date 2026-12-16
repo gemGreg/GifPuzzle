@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.wrangler/
+
+# Secrets & environment files (never commit!)
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+*.log
+.DS_Store
+Thumbs.db

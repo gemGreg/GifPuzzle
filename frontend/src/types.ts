@@ -1,0 +1,48 @@
+export interface UserInfo {
+  id: string;
+  username: string;
+  avatarUrl: string | null;
+  isDiscord: boolean;
+}
+
+export interface GifItem {
+  id: string;
+  title: string;
+  mediaUrl: string;
+  previewUrl: string;
+  width: number;
+  height: number;
+}
+
+export interface PuzzleRecord {
+  id: string;
+  klipyId: string;
+  title: string;
+  mediaUrl: string;
+  previewUrl: string;
+  width: number;
+  height: number;
+  seed: number;
+  createdById: string;
+  createdByName: string;
+  createdAt: number;
+}
+
+export interface ScoreEntry {
+  userId: string;
+  username: string;
+  avatarUrl: string | null;
+  timeMs: number;
+  solvedAt: number;
+}
+
+export interface PuzzlePayload {
+  puzzle: PuzzleRecord;
+  scores: ScoreEntry[];
+}
+
+export interface SubmitScoreResponse {
+  isPersonalBest: boolean;
+  rank: number;
+  scores: ScoreEntry[];
+}

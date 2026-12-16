@@ -1,0 +1,8 @@
+name = "gifpuzzle-worker"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gifpuzzle-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"

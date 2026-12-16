@@ -1,0 +1,195 @@
+import { DEMO_GIFS } from './demoGifs';
+import { getApiBase } from './discord';
+import type {
+  GifItem,
+  PuzzlePayload,
+  PuzzleRecord,
+  ScoreEntry,
+  SubmitScoreResponse,
+  UserInfo,
+} from './types';
+
+export interface GifSearchResponse {
+  configured: boolean;
+  items: GifItem[];
+  usingFallback?: boolean;
+}
+
+export function getPlayableMediaUrl(mediaUrl: string): string {
+  if (mediaUrl.startsWith('demo://')) {
+    return mediaUrl;
+  }
+  return `${getApiBase()}/media?url=${encodeURIComponent(mediaUrl)}`;
+}
+
+export async function fetchTrendingGifs(customerId: string): Promise<GifSearchResponse> {
+  try {
+    const res = await fetch(
+      `${getApiBase()}/gifs/trending?per_page=18&customer_id=${encodeURIComponent(customerId)}`
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as { configured: boolean; items: GifItem[] };
+    if (!data.configured || data.items.length === 0) {
+      return { configured: false, items: DEMO_GIFS, usingFallback: true };
+    }
+    return { configured: true, items: data.items };
+  } catch {
+    return { configured: false, items: DEMO_GIFS, usingFallback: true };
+  }
+}
+
+export async function searchKlipyGifs(
+  query: string,
+  customerId: string
+): Promise<GifSearchResponse> {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return fetchTrendingGifs(customerId);
+  }
+
+  try {
+    const res = await fetch(
+      `${getApiBase()}/gifs/search?q=${encodeURIComponent(
+        trimmed
+      )}&per_page=18&customer_id=${encodeURIComponent(customerId)}`
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as { configured: boolean; items: GifItem[] };
+    if (!data.configured) {
+      return { configured: false, items: DEMO_GIFS, usingFallback: true };
+    }
+    return { configured: true, items: data.items };
+  } catch {
+    return { configured: false, items: DEMO_GIFS, usingFallback: true };
+  }
+}
+
+// Local storage fallback so developers can play even before running `wrangler dev`
+function localPuzzleKey(id: string): string {
+  return `gifpuzzle_local_puzzle_${id}`;
+}
+
+function createLocalPuzzle(gif: GifItem, user: UserInfo): PuzzlePayload {
+  const id = Math.random().toString(36).slice(2, 10);
+  const puzzle: PuzzleRecord = {
+    id,
+    klipyId: gif.id,
+    title: gif.title,
+    mediaUrl: gif.mediaUrl,
+    previewUrl: gif.previewUrl,
+    width: gif.width,
+    height: gif.height,
+    seed: Math.floor(Math.random() * 1_000_000_000) || 42,
+    createdById: user.id,
+    createdByName: user.username,
+    createdAt: Date.now(),
+  };
+  const payload: PuzzlePayload = { puzzle, scores: [] };
+  try {
+    localStorage.setItem(localPuzzleKey(id), JSON.stringify(payload));
+  } catch {
+    // Ignore
+  }
+  return payload;
+}
+
+export async function createPuzzle(gif: GifItem, user: UserInfo): Promise<PuzzlePayload> {
+  try {
+    const res = await fetch(`${getApiBase()}/puzzles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        klipyId: gif.id,
+        title: gif.title,
+        mediaUrl: gif.mediaUrl,
+        previewUrl: gif.previewUrl,
+        width: gif.width,
+        height: gif.height,
+        createdById: user.id,
+        createdByName: user.username,
+      }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as PuzzlePayload;
+  } catch {
+    return createLocalPuzzle(gif, user);
+  }
+}
+
+export async function fetchPuzzle(puzzleId: string): Promise<PuzzlePayload | null> {
+  try {
+    const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}`);
+    if (res.ok) {
+      return (await res.json()) as PuzzlePayload;
+    }
+  } catch {
+    // Fall back to local storage
+  }
+
+  try {
+    const saved = localStorage.getItem(localPuzzleKey(puzzleId));
+    if (saved) {
+      return JSON.parse(saved) as PuzzlePayload;
+    }
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
+export async function submitScore(
+  puzzleId: string,
+  user: UserInfo,
+  timeMs: number
+): Promise<SubmitScoreResponse> {
+  try {
+    const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}/scores`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: user.id,
+        username: user.username,
+        avatarUrl: user.avatarUrl,
+        timeMs: Math.round(timeMs),
+      }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as SubmitScoreResponse;
+  } catch {
+    // Local fallback
+    const key = localPuzzleKey(puzzleId);
+    const saved = localStorage.getItem(key);
+    const payload: PuzzlePayload | null = saved ? (JSON.parse(saved) as PuzzlePayload) : null;
+    const scores: ScoreEntry[] = payload?.scores ?? [];
+    const existing = scores.find((s) => s.userId === user.id);
+    const isPersonalBest = !existing || timeMs < existing.timeMs;
+
+    if (existing) {
+      if (timeMs < existing.timeMs) {
+        existing.timeMs = Math.round(timeMs);
+        existing.solvedAt = Date.now();
+      }
+    } else {
+      scores.push({
+        userId: user.id,
+        username: user.username,
+        avatarUrl: user.avatarUrl,
+        timeMs: Math.round(timeMs),
+        solvedAt: Date.now(),
+      });
+    }
+
+    scores.sort((a, b) => a.timeMs - b.timeMs);
+    if (payload) {
+      payload.scores = scores;
+      try {
+        localStorage.setItem(key, JSON.stringify(payload));
+      } catch {
+        // Ignore
+      }
+    }
+
+    const rank = scores.findIndex((s) => s.userId === user.id) + 1;
+    return { isPersonalBest, rank, scores };
+  }
+}
