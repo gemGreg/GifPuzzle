@@ -665,6 +665,12 @@ function showVictoryPanel(
   const stage = document.getElementById('boardStage');
   if (!stage) return;
 
+  // Hide the in-game topbar so the completed animated GIF and victory panel get the full screen
+  const topbar = document.querySelector('.topbar') as HTMLElement | null;
+  if (topbar) {
+    topbar.style.display = 'none';
+  }
+
   // On desktop, reserve 356px on the right so the completed animated GIF sits cleanly beside the panel
   const isDesktop = window.innerWidth > 768;
   activeEngine?.setSolvedPanelReserve(isDesktop ? 356 : 0);
