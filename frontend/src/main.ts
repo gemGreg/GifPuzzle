@@ -713,8 +713,8 @@ function showVictoryPanel(
     <div class="modal-actions">
       ${openChallengeBtnHtml}
       <button class="${cardBtnClass}" id="shareCardImgBtn" style="flex:1 1 100%;">🖼️ Share GIF Thumbnail + Ranking</button>
-      <button class="btn" id="replayBtn">Play Again</button>
-      <button class="btn" id="newGifBtn">New GIF Challenge</button>
+      <button class="btn" id="replayBtn" style="flex:1 1 100%;">Play again to improve score</button>
+      <button class="btn" id="newGifBtn" style="flex:1 1 100%;">New GIF Challenge</button>
     </div>
   `;
 
