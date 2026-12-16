@@ -45,6 +45,42 @@ function formatTime(ms: number): string {
   return mins > 0 ? `${mins}:${secs}` : `${secs}s`;
 }
 
+function showConfirmDialog(options: {
+  title: string;
+  message: string;
+  confirmLabel: string;
+}): Promise<boolean> {
+  return new Promise((resolve) => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'confirm-backdrop';
+    backdrop.innerHTML = `
+      <div class="confirm-dialog" role="dialog" aria-modal="true">
+        <h3>${escapeHtml(options.title)}</h3>
+        <p>${escapeHtml(options.message)}</p>
+        <div class="confirm-actions">
+          <button class="btn" type="button" id="confirmNoBtn">Cancel</button>
+          <button class="btn btn-danger" type="button" id="confirmYesBtn">${escapeHtml(
+            options.confirmLabel
+          )}</button>
+        </div>
+      </div>
+    `;
+
+    const close = (result: boolean) => {
+      backdrop.remove();
+      resolve(result);
+    };
+
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) close(false);
+    });
+    backdrop.querySelector('#confirmNoBtn')!.addEventListener('click', () => close(false));
+    backdrop.querySelector('#confirmYesBtn')!.addEventListener('click', () => close(true));
+
+    document.body.appendChild(backdrop);
+  });
+}
+
 function showToast(text: string): void {
   const existing = document.querySelector('.toast');
   if (existing) existing.remove();
@@ -334,6 +370,14 @@ function renderChallengeCard(
     cancelBtn.textContent = '✕';
     cancelBtn.addEventListener('click', async (e) => {
       e.stopPropagation();
+      const confirmed = await showConfirmDialog({
+        title: 'End Challenge?',
+        message:
+          'Are you sure you want to end this challenge? It will be removed from Active Challenges and final results will be posted to chat.',
+        confirmLabel: 'End Challenge',
+      });
+      if (!confirmed) return;
+
       cancelBtn.disabled = true;
       const ok = await cancelPuzzle(ch.id, currentUser.id);
       if (ok) {
