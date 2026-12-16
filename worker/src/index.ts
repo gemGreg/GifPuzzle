@@ -719,7 +719,7 @@ async function syncDiscordChannelScoreboard(
             {
               type: 2,
               style: 1,
-              label: '🧩 Play This GIF',
+              label: '🧩 Solve This GIF',
               custom_id: `play_puzzle:${puzzle.id}`,
             },
           ],
