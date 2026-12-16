@@ -57,6 +57,7 @@ interface StoredPuzzle {
   seed: number;
   channelId: string | null;
   chatMessageId: string | null;
+  isPublished: boolean;
   createdById: string;
   createdByName: string;
   createdAt: number;
@@ -92,6 +93,7 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
         seed INTEGER NOT NULL,
         channel_id TEXT,
         chat_message_id TEXT,
+        is_published INTEGER NOT NULL DEFAULT 0,
         created_by_id TEXT NOT NULL,
         created_by_name TEXT NOT NULL,
         created_at INTEGER NOT NULL
@@ -120,6 +122,7 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
     'ALTER TABLE puzzles ADD COLUMN channel_id TEXT',
     'ALTER TABLE puzzles ADD COLUMN chat_message_id TEXT',
     'ALTER TABLE puzzles ADD COLUMN thumb_url TEXT',
+    'ALTER TABLE puzzles ADD COLUMN is_published INTEGER NOT NULL DEFAULT 0',
     'CREATE INDEX IF NOT EXISTS idx_puzzles_channel_created ON puzzles(channel_id, created_at DESC)',
   ]) {
     try {
@@ -459,6 +462,7 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     seed,
     channelId: body.channelId ? body.channelId.slice(0, 64) : null,
     chatMessageId: null,
+    isPublished: false,
     createdById: (body.createdById || 'guest').slice(0, 64),
     createdByName: (body.createdByName || 'Guest').slice(0, 64),
     createdAt: now,
@@ -469,8 +473,8 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     await env.DB.prepare(
       `INSERT INTO puzzles (
         id, klipy_id, title, media_url, preview_url, thumb_url,
-        width, height, seed, channel_id, chat_message_id, created_by_id, created_by_name, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        width, height, seed, channel_id, chat_message_id, is_published, created_by_id, created_by_name, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         puzzle.id,
@@ -484,6 +488,7 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
         puzzle.seed,
         puzzle.channelId,
         puzzle.chatMessageId,
+        0,
         puzzle.createdById,
         puzzle.createdByName,
         puzzle.createdAt
@@ -520,7 +525,7 @@ async function fetchScores(env: Env, puzzleId: string): Promise<StoredScore[]> {
 async function handleGetChannelPuzzles(env: Env, channelId: string): Promise<Response> {
   if (!env.DB) {
     const items = [...memoryPuzzles.values()]
-      .filter((p) => p.channelId === channelId)
+      .filter((p) => p.channelId === channelId && p.isPublished)
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, 8)
       .map((p) => {
@@ -554,7 +559,7 @@ async function handleGetChannelPuzzles(env: Env, channelId: string): Promise<Res
        (SELECT s.time_ms FROM scores s WHERE s.puzzle_id = p.id ORDER BY s.time_ms ASC LIMIT 1) AS bestTimeMs,
        (SELECT s.username FROM scores s WHERE s.puzzle_id = p.id ORDER BY s.time_ms ASC LIMIT 1) AS bestUsername
      FROM puzzles p
-     WHERE p.channel_id = ?
+     WHERE p.channel_id = ? AND (p.is_published = 1 OR p.chat_message_id IS NOT NULL)
      ORDER BY p.created_at DESC
      LIMIT 8`
   )
@@ -738,7 +743,11 @@ async function handleSubmitScore(
     memoryScores.set(puzzleId, list);
     const scores = await fetchScores(env, puzzleId);
     const rank = scores.findIndex((s) => s.userId === body.userId) + 1;
-    const chatSynced = await syncDiscordChannelScoreboard(env, puzzle, scores);
+    // Only auto-update Discord chat if this puzzle was already opened as a Challenge!
+    const chatSynced =
+      puzzle.isPublished || Boolean(puzzle.chatMessageId)
+        ? await syncDiscordChannelScoreboard(env, puzzle, scores)
+        : false;
     return jsonResponse({ isPersonalBest, rank, scores, chatSynced });
   }
 
@@ -748,6 +757,7 @@ async function handleSubmitScore(
             preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
             width, height, seed,
             channel_id AS channelId, chat_message_id AS chatMessageId,
+            is_published AS isPublished,
             created_by_id AS createdById, created_by_name AS createdByName,
             created_at AS createdAt
      FROM puzzles WHERE id = ?`
@@ -787,9 +797,52 @@ async function handleSubmitScore(
 
   const scores = await fetchScores(env, puzzleId);
   const rank = scores.findIndex((s) => s.userId === body.userId) + 1;
-  const chatSynced = await syncDiscordChannelScoreboard(env, puzzle, scores);
+  // Only auto-update Discord chat if this puzzle was already opened as a Challenge!
+  const chatSynced =
+    Boolean(puzzle.isPublished) || Boolean(puzzle.chatMessageId)
+      ? await syncDiscordChannelScoreboard(env, puzzle, scores)
+      : false;
 
   return jsonResponse({ isPersonalBest, rank, scores, chatSynced });
+}
+
+async function handlePublishPuzzle(env: Env, puzzleId: string): Promise<Response> {
+  if (!env.DB) {
+    const puzzle = memoryPuzzles.get(puzzleId);
+    if (!puzzle) return jsonResponse({ error: 'Puzzle not found.' }, 404);
+    puzzle.isPublished = true;
+    memoryPuzzles.set(puzzleId, puzzle);
+    const scores = await fetchScores(env, puzzleId);
+    const postedByBot = await syncDiscordChannelScoreboard(env, puzzle, scores);
+    return jsonResponse({ published: true, postedByBot });
+  }
+
+  await ensureDbSchema(env.DB);
+  const puzzle = await env.DB.prepare(
+    `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
+            preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
+            width, height, seed,
+            channel_id AS channelId, chat_message_id AS chatMessageId,
+            is_published AS isPublished,
+            created_by_id AS createdById, created_by_name AS createdByName,
+            created_at AS createdAt
+     FROM puzzles WHERE id = ?`
+  )
+    .bind(puzzleId)
+    .first<StoredPuzzle>();
+
+  if (!puzzle) {
+    return jsonResponse({ error: 'Puzzle not found.' }, 404);
+  }
+
+  await env.DB.prepare('UPDATE puzzles SET is_published = 1 WHERE id = ?')
+    .bind(puzzleId)
+    .run();
+  puzzle.isPublished = true;
+
+  const scores = await fetchScores(env, puzzleId);
+  const postedByBot = await syncDiscordChannelScoreboard(env, puzzle, scores);
+  return jsonResponse({ published: true, postedByBot });
 }
 
 export default {
@@ -846,6 +899,11 @@ export default {
       const puzzleMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)$/);
       if (puzzleMatch && request.method === 'GET') {
         return await handleGetPuzzle(env, puzzleMatch[1]);
+      }
+
+      const publishMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/publish$/);
+      if (publishMatch && request.method === 'POST') {
+        return await handlePublishPuzzle(env, publishMatch[1]);
       }
 
       const scoreMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/scores$/);

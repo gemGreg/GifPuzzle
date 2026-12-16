@@ -5,6 +5,7 @@ import {
   fetchPuzzle,
   fetchTrendingGifs,
   getPlayableMediaUrl,
+  publishPuzzle,
   searchKlipyGifs,
   submitScore,
 } from './api';
@@ -464,6 +465,7 @@ function renderGameScreen(payload: PuzzlePayload, isJoinedChallenge: boolean): v
 
   if (shareBtn) {
     shareBtn.addEventListener('click', async () => {
+      await publishPuzzle(puzzle.id);
       const res = await sharePuzzleToChat({
         puzzleId: puzzle.id,
         title: puzzle.title,
@@ -626,9 +628,21 @@ function showVictoryPanel(
 
   stage.appendChild(panel);
 
-  const victoryShareBtn = panel.querySelector('#victoryShareBtn');
+  const victoryShareBtn = panel.querySelector('#victoryShareBtn') as HTMLButtonElement | null;
   if (victoryShareBtn) {
     victoryShareBtn.addEventListener('click', async () => {
+      victoryShareBtn.disabled = true;
+      victoryShareBtn.textContent = 'Opening challenge...';
+
+      const pub = await publishPuzzle(payload.puzzle.id);
+      if (pub.postedByBot) {
+        victoryShareBtn.textContent = '✅ Challenge Opened in Chat';
+        showToast('Challenge posted to Discord chat!');
+        return;
+      }
+
+      victoryShareBtn.disabled = false;
+      victoryShareBtn.textContent = '🏆 Open Challenge in Chat';
       const res = await sharePuzzleToChat({
         puzzleId: payload.puzzle.id,
         title: payload.puzzle.title,

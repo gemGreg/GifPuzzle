@@ -180,6 +180,20 @@ export async function fetchPuzzle(puzzleId: string): Promise<PuzzlePayload | nul
   return null;
 }
 
+export async function publishPuzzle(
+  puzzleId: string
+): Promise<{ published: boolean; postedByBot: boolean }> {
+  try {
+    const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}/publish`, {
+      method: 'POST',
+    });
+    if (!res.ok) return { published: false, postedByBot: false };
+    return (await res.json()) as { published: boolean; postedByBot: boolean };
+  } catch {
+    return { published: false, postedByBot: false };
+  }
+}
+
 export async function submitScore(
   puzzleId: string,
   user: UserInfo,
