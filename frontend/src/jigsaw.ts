@@ -53,6 +53,7 @@ export class ClassicGifJigsaw {
   private cols: number;
   private rows: number;
   private avgCellSize = 90;
+  private dpr = 1;
   private boardW = 0;
   private boardH = 0;
   private puzzleW = 0;
@@ -360,16 +361,16 @@ export class ClassicGifJigsaw {
   private measureBoard(): void {
     const parent = this.canvas.parentElement ?? this.canvas;
     const rect = parent.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     this.boardW = Math.max(320, rect.width);
     this.boardH = Math.max(320, rect.height);
 
-    this.canvas.width = Math.round(this.boardW * dpr);
-    this.canvas.height = Math.round(this.boardH * dpr);
+    this.canvas.width = Math.round(this.boardW * this.dpr);
+    this.canvas.height = Math.round(this.boardH * this.dpr);
     this.canvas.style.width = `${this.boardW}px`;
     this.canvas.style.height = `${this.boardH}px`;
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
     // Target assembled puzzle size = ~60% of playfield so players have room around the edges
     const aspect = this.puzzle.width / this.puzzle.height;
@@ -466,8 +467,14 @@ export class ClassicGifJigsaw {
     this.nextZ = indices.length + 1;
   }
 
+  private onTouchPrevent = (e: TouchEvent): void => {
+    if (e.cancelable) e.preventDefault();
+  };
+
   private bindPointerEvents(): void {
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    this.canvas.addEventListener('touchstart', this.onTouchPrevent, { passive: false });
+    this.canvas.addEventListener('touchmove', this.onTouchPrevent, { passive: false });
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
     window.addEventListener('pointercancel', this.onPointerUp);
@@ -475,6 +482,8 @@ export class ClassicGifJigsaw {
 
   private unbindPointerEvents(): void {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    this.canvas.removeEventListener('touchstart', this.onTouchPrevent);
+    this.canvas.removeEventListener('touchmove', this.onTouchPrevent);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerUp);
@@ -517,7 +526,8 @@ export class ClassicGifJigsaw {
         continue;
       }
 
-      if (this.ctx.isPointInPath(piece.path, localX, localY)) {
+      // Note: ctx.isPointInPath operates in canvas backing-store pixels (scaled by dpr)
+      if (this.ctx.isPointInPath(piece.path, localX * this.dpr, localY * this.dpr)) {
         this.dragGroupId = piece.groupId;
         this.dragPointerId = e.pointerId;
         this.lastPointerX = x;
