@@ -149,6 +149,9 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
           <div class="gif-grid" id="gifGrid">
             <div class="empty-state">Loading GIFs...</div>
           </div>
+          <div id="loadMoreWrap" style="display:none;text-align:center;margin-top:16px;">
+            <button class="btn" id="loadMoreBtn" type="button">Load More GIFs</button>
+          </div>
         </section>
       </div>
     </div>
@@ -192,21 +195,34 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
   };
 
   let latestSearchId = 0;
+  let currentQuery = initialQuery;
+  let currentPage = 1;
 
-  const loadGifs = async (query: string) => {
+  const loadMoreWrap = document.getElementById('loadMoreWrap')!;
+  const loadMoreBtn = document.getElementById('loadMoreBtn') as HTMLButtonElement;
+
+  const loadGifs = async (query: string, append = false) => {
     const requestId = ++latestSearchId;
     const grid = document.getElementById('gifGrid');
     const bannerSlot = document.getElementById('bannerSlot');
     if (!grid || !bannerSlot) return;
 
-    grid.innerHTML = '<div class="empty-state">Searching Klipy...</div>';
-    gifSectionHeading.textContent = query.trim()
-      ? `🔍 Results for "${query.trim()}"`
-      : '🎬 Start a New Puzzle';
+    if (!append) {
+      currentQuery = query;
+      currentPage = 1;
+      grid.innerHTML = '<div class="empty-state">Searching Klipy...</div>';
+      loadMoreWrap.style.display = 'none';
+      gifSectionHeading.textContent = query.trim()
+        ? `🔍 Results for "${query.trim()}"`
+        : '🎬 Start a New Puzzle';
+    } else {
+      loadMoreBtn.disabled = true;
+      loadMoreBtn.textContent = 'Loading...';
+    }
 
     const res = query.trim()
-      ? await searchKlipyGifs(query, currentUser.id)
-      : await fetchTrendingGifs(currentUser.id);
+      ? await searchKlipyGifs(query, currentUser.id, currentPage)
+      : await fetchTrendingGifs(currentUser.id, currentPage);
 
     // Ignore stale responses if the user already typed something newer
     if (requestId !== latestSearchId) return;
@@ -221,9 +237,18 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
       bannerSlot.innerHTML = '';
     }
 
-    renderGifCards(res.items, demoUpdaters);
+    renderGifCards(res.items, demoUpdaters, append);
     startDemoLoop();
+
+    loadMoreBtn.disabled = false;
+    loadMoreBtn.textContent = 'Load More GIFs';
+    loadMoreWrap.style.display = res.hasNext ? 'block' : 'none';
   };
+
+  loadMoreBtn.addEventListener('click', () => {
+    currentPage += 1;
+    void loadGifs(currentQuery, true);
+  });
 
   searchInput.addEventListener('input', () => {
     if (searchDebounceTimer !== null) {
@@ -303,15 +328,17 @@ function renderChallengeCard(
 
 function renderGifCards(
   items: GifItem[],
-  demoUpdaters: Array<(t: number) => void>
+  demoUpdaters: Array<(t: number) => void>,
+  append = false
 ): void {
   const grid = document.getElementById('gifGrid')!;
-  if (items.length === 0) {
-    grid.innerHTML = '<div class="empty-state">No GIFs found. Try another search!</div>';
-    return;
+  if (!append) {
+    if (items.length === 0) {
+      grid.innerHTML = '<div class="empty-state">No GIFs found. Try another search!</div>';
+      return;
+    }
+    grid.innerHTML = '';
   }
-
-  grid.innerHTML = '';
 
   for (const gif of items) {
     const card = document.createElement('div');

@@ -13,6 +13,7 @@ import type {
 export interface GifSearchResponse {
   configured: boolean;
   items: GifItem[];
+  hasNext?: boolean;
   usingFallback?: boolean;
 }
 
@@ -23,45 +24,59 @@ export function getPlayableMediaUrl(mediaUrl: string): string {
   return `${getApiBase()}/media?url=${encodeURIComponent(mediaUrl)}`;
 }
 
-export async function fetchTrendingGifs(customerId: string): Promise<GifSearchResponse> {
+export async function fetchTrendingGifs(
+  customerId: string,
+  page = 1
+): Promise<GifSearchResponse> {
   try {
     const res = await fetch(
-      `${getApiBase()}/gifs/trending?per_page=18&customer_id=${encodeURIComponent(customerId)}`
+      `${getApiBase()}/gifs/trending?per_page=36&page=${page}&customer_id=${encodeURIComponent(
+        customerId
+      )}`
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as { configured: boolean; items: GifItem[] };
-    if (!data.configured || data.items.length === 0) {
-      return { configured: false, items: DEMO_GIFS, usingFallback: true };
+    const data = (await res.json()) as {
+      configured: boolean;
+      items: GifItem[];
+      hasNext?: boolean;
+    };
+    if (!data.configured || (page === 1 && data.items.length === 0)) {
+      return { configured: false, items: DEMO_GIFS, hasNext: false, usingFallback: true };
     }
-    return { configured: true, items: data.items };
+    return { configured: true, items: data.items, hasNext: Boolean(data.hasNext) };
   } catch {
-    return { configured: false, items: DEMO_GIFS, usingFallback: true };
+    return { configured: false, items: DEMO_GIFS, hasNext: false, usingFallback: true };
   }
 }
 
 export async function searchKlipyGifs(
   query: string,
-  customerId: string
+  customerId: string,
+  page = 1
 ): Promise<GifSearchResponse> {
   const trimmed = query.trim();
   if (!trimmed) {
-    return fetchTrendingGifs(customerId);
+    return fetchTrendingGifs(customerId, page);
   }
 
   try {
     const res = await fetch(
       `${getApiBase()}/gifs/search?q=${encodeURIComponent(
         trimmed
-      )}&per_page=18&customer_id=${encodeURIComponent(customerId)}`
+      )}&per_page=36&page=${page}&customer_id=${encodeURIComponent(customerId)}`
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as { configured: boolean; items: GifItem[] };
+    const data = (await res.json()) as {
+      configured: boolean;
+      items: GifItem[];
+      hasNext?: boolean;
+    };
     if (!data.configured) {
-      return { configured: false, items: DEMO_GIFS, usingFallback: true };
+      return { configured: false, items: DEMO_GIFS, hasNext: false, usingFallback: true };
     }
-    return { configured: true, items: data.items };
+    return { configured: true, items: data.items, hasNext: Boolean(data.hasNext) };
   } catch {
-    return { configured: false, items: DEMO_GIFS, usingFallback: true };
+    return { configured: false, items: DEMO_GIFS, hasNext: false, usingFallback: true };
   }
 }
 
