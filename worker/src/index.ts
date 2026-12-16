@@ -1,5 +1,6 @@
 export interface Env {
-  DB: D1Database;
+  DB?: D1Database;
+  ASSETS?: Fetcher;
   DISCORD_CLIENT_ID?: string;
   DISCORD_CLIENT_SECRET?: string;
   KLIPY_APP_KEY?: string;
@@ -39,6 +40,73 @@ interface GifItem {
   previewUrl: string;
   width: number;
   height: number;
+}
+
+interface StoredPuzzle {
+  id: string;
+  klipyId: string;
+  title: string;
+  mediaUrl: string;
+  previewUrl: string;
+  width: number;
+  height: number;
+  seed: number;
+  createdById: string;
+  createdByName: string;
+  createdAt: number;
+}
+
+interface StoredScore {
+  userId: string;
+  username: string;
+  avatarUrl: string | null;
+  timeMs: number;
+  solvedAt: number;
+}
+
+// Lightweight in-memory fallback when D1 database binding (DB) is not attached yet
+const memoryPuzzles = new Map<string, StoredPuzzle>();
+const memoryScores = new Map<string, StoredScore[]>();
+
+let dbSchemaReady = false;
+
+async function ensureDbSchema(db: D1Database): Promise<void> {
+  if (dbSchemaReady) return;
+  await db.batch([
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS puzzles (
+        id TEXT PRIMARY KEY,
+        klipy_id TEXT,
+        title TEXT NOT NULL,
+        media_url TEXT NOT NULL,
+        preview_url TEXT NOT NULL,
+        width INTEGER NOT NULL,
+        height INTEGER NOT NULL,
+        seed INTEGER NOT NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS scores (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        puzzle_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        avatar_url TEXT,
+        time_ms INTEGER NOT NULL,
+        solved_at INTEGER NOT NULL,
+        FOREIGN KEY (puzzle_id) REFERENCES puzzles(id) ON DELETE CASCADE,
+        UNIQUE(puzzle_id, user_id)
+      )
+    `),
+    db.prepare(`
+      CREATE INDEX IF NOT EXISTS idx_scores_puzzle_time
+        ON scores(puzzle_id, time_ms ASC)
+    `),
+  ]);
+  dbSchemaReady = true;
 }
 
 const CORS_HEADERS: Record<string, string> = {
@@ -83,7 +151,6 @@ function normalizeKlipyItem(raw: KlipyGifRaw): GifItem | null {
   const file = raw.file;
   if (!file) return null;
 
-  // Prefer HD or MD MP4 for crisp, smooth 60fps canvas slicing
   const playFormat =
     file.hd?.mp4 ??
     file.md?.mp4 ??
@@ -256,7 +323,7 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
   const seed = seedArray[0] || 1337;
   const now = Date.now();
 
-  const puzzle = {
+  const puzzle: StoredPuzzle = {
     id,
     klipyId: body.klipyId ?? '',
     title: body.title.slice(0, 120),
@@ -270,31 +337,42 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     createdAt: now,
   };
 
-  await env.DB.prepare(
-    `INSERT INTO puzzles (
-      id, klipy_id, title, media_url, preview_url,
-      width, height, seed, created_by_id, created_by_name, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
-      puzzle.id,
-      puzzle.klipyId,
-      puzzle.title,
-      puzzle.mediaUrl,
-      puzzle.previewUrl,
-      puzzle.width,
-      puzzle.height,
-      puzzle.seed,
-      puzzle.createdById,
-      puzzle.createdByName,
-      puzzle.createdAt
+  if (env.DB) {
+    await ensureDbSchema(env.DB);
+    await env.DB.prepare(
+      `INSERT INTO puzzles (
+        id, klipy_id, title, media_url, preview_url,
+        width, height, seed, created_by_id, created_by_name, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run();
+      .bind(
+        puzzle.id,
+        puzzle.klipyId,
+        puzzle.title,
+        puzzle.mediaUrl,
+        puzzle.previewUrl,
+        puzzle.width,
+        puzzle.height,
+        puzzle.seed,
+        puzzle.createdById,
+        puzzle.createdByName,
+        puzzle.createdAt
+      )
+      .run();
+  } else {
+    memoryPuzzles.set(puzzle.id, puzzle);
+    memoryScores.set(puzzle.id, []);
+  }
 
   return jsonResponse({ puzzle, scores: [] }, 201);
 }
 
-async function fetchScores(env: Env, puzzleId: string) {
+async function fetchScores(env: Env, puzzleId: string): Promise<StoredScore[]> {
+  if (!env.DB) {
+    return [...(memoryScores.get(puzzleId) ?? [])].sort((a, b) => a.timeMs - b.timeMs);
+  }
+
+  await ensureDbSchema(env.DB);
   const { results } = await env.DB.prepare(
     `SELECT user_id AS userId, username, avatar_url AS avatarUrl,
             time_ms AS timeMs, solved_at AS solvedAt
@@ -304,12 +382,20 @@ async function fetchScores(env: Env, puzzleId: string) {
      LIMIT 50`
   )
     .bind(puzzleId)
-    .all();
+    .all<StoredScore>();
 
   return results ?? [];
 }
 
 async function handleGetPuzzle(env: Env, puzzleId: string): Promise<Response> {
+  if (!env.DB) {
+    const puzzle = memoryPuzzles.get(puzzleId);
+    if (!puzzle) return jsonResponse({ error: 'Puzzle not found.' }, 404);
+    const scores = await fetchScores(env, puzzleId);
+    return jsonResponse({ puzzle, scores });
+  }
+
+  await ensureDbSchema(env.DB);
   const row = await env.DB.prepare(
     `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
             preview_url AS previewUrl, width, height, seed,
@@ -319,7 +405,7 @@ async function handleGetPuzzle(env: Env, puzzleId: string): Promise<Response> {
      WHERE id = ?`
   )
     .bind(puzzleId)
-    .first();
+    .first<StoredPuzzle>();
 
   if (!row) {
     return jsonResponse({ error: 'Puzzle not found.' }, 404);
@@ -350,6 +436,39 @@ async function handleSubmitScore(
     return jsonResponse({ error: 'Invalid solve time.' }, 400);
   }
 
+  const now = Date.now();
+
+  if (!env.DB) {
+    if (!memoryPuzzles.has(puzzleId)) {
+      return jsonResponse({ error: 'Puzzle not found.' }, 404);
+    }
+    const list = memoryScores.get(puzzleId) ?? [];
+    const existing = list.find((s) => s.userId === body.userId);
+    const isPersonalBest = !existing || timeMs < existing.timeMs;
+
+    if (existing) {
+      if (timeMs < existing.timeMs) {
+        existing.timeMs = timeMs;
+        existing.solvedAt = now;
+      }
+      existing.username = body.username.slice(0, 64);
+      existing.avatarUrl = body.avatarUrl ? body.avatarUrl.slice(0, 300) : null;
+    } else {
+      list.push({
+        userId: body.userId.slice(0, 64),
+        username: body.username.slice(0, 64),
+        avatarUrl: body.avatarUrl ? body.avatarUrl.slice(0, 300) : null,
+        timeMs,
+        solvedAt: now,
+      });
+    }
+    memoryScores.set(puzzleId, list);
+    const scores = await fetchScores(env, puzzleId);
+    const rank = scores.findIndex((s) => s.userId === body.userId) + 1;
+    return jsonResponse({ isPersonalBest, rank, scores });
+  }
+
+  await ensureDbSchema(env.DB);
   const exists = await env.DB.prepare('SELECT id FROM puzzles WHERE id = ?')
     .bind(puzzleId)
     .first();
@@ -364,7 +483,6 @@ async function handleSubmitScore(
     .first()) as { timeMs: number } | null;
 
   const isPersonalBest = !prev || timeMs < prev.timeMs;
-  const now = Date.now();
 
   await env.DB.prepare(
     `INSERT INTO scores (puzzle_id, user_id, username, avatar_url, time_ms, solved_at)
@@ -386,8 +504,7 @@ async function handleSubmitScore(
     .run();
 
   const scores = await fetchScores(env, puzzleId);
-  const rank =
-    scores.findIndex((s) => (s as { userId: string }).userId === body.userId) + 1;
+  const rank = scores.findIndex((s) => s.userId === body.userId) + 1;
 
   return jsonResponse({ isPersonalBest, rank, scores });
 }
@@ -401,9 +518,17 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
+    // Serve static frontend files for non-API requests when ASSETS binding is present
+    if (!path.startsWith('/api/')) {
+      if (env.ASSETS) {
+        return env.ASSETS.fetch(request);
+      }
+      return jsonResponse({ ok: true, service: 'gifpuzzle-worker' });
+    }
+
     try {
       if (path === '/api/health' && request.method === 'GET') {
-        return jsonResponse({ ok: true });
+        return jsonResponse({ ok: true, hasDb: Boolean(env.DB) });
       }
 
       if (path === '/api/token' && request.method === 'POST') {
