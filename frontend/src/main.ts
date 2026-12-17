@@ -121,7 +121,7 @@ function cleanupDemoPreviews(): void {
 
 function renderUserPill(): string {
   const avatar = currentUser.avatarUrl
-    ? `<img src="${currentUser.avatarUrl}" alt="" />`
+    ? `<img src="${escapeHtml(currentUser.avatarUrl)}" alt="" />`
     : '';
   return `<div class="user-pill">${avatar}<span>${escapeHtml(currentUser.username)}</span></div>`;
 }

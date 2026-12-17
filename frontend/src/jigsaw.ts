@@ -146,19 +146,32 @@ export class ClassicGifJigsaw {
     this.startTime = performance.now();
   }
 
-  public playCountdownBeep(isGo = false): void {
-    if (!this.soundEnabled) return;
+  private ensureAudioContext(): AudioContext | null {
+    if (!this.soundEnabled) return null;
     try {
       this.audioCtx ??= new AudioContext();
-      const now = this.audioCtx.currentTime;
-      const osc = this.audioCtx.createOscillator();
-      const gain = this.audioCtx.createGain();
+      if (this.audioCtx.state === 'suspended') {
+        void this.audioCtx.resume();
+      }
+      return this.audioCtx;
+    } catch {
+      return null;
+    }
+  }
+
+  public playCountdownBeep(isGo = false): void {
+    const audio = this.ensureAudioContext();
+    if (!audio) return;
+    try {
+      const now = audio.currentTime;
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(isGo ? 880 : 520, now);
       gain.gain.setValueAtTime(isGo ? 0.14 : 0.1, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + (isGo ? 0.22 : 0.14));
       osc.connect(gain);
-      gain.connect(this.audioCtx.destination);
+      gain.connect(audio.destination);
       osc.start(now);
       osc.stop(now + (isGo ? 0.22 : 0.14));
     } catch {
@@ -703,19 +716,19 @@ export class ClassicGifJigsaw {
   }
 
   private playSnapSound(): void {
-    if (!this.soundEnabled) return;
+    const audio = this.ensureAudioContext();
+    if (!audio) return;
     try {
-      this.audioCtx ??= new AudioContext();
-      const now = this.audioCtx.currentTime;
-      const osc = this.audioCtx.createOscillator();
-      const gain = this.audioCtx.createGain();
+      const now = audio.currentTime;
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(520, now);
       osc.frequency.exponentialRampToValueAtTime(780, now + 0.06);
       gain.gain.setValueAtTime(0.14, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
       osc.connect(gain);
-      gain.connect(this.audioCtx.destination);
+      gain.connect(audio.destination);
       osc.start(now);
       osc.stop(now + 0.09);
     } catch {
@@ -724,20 +737,20 @@ export class ClassicGifJigsaw {
   }
 
   private playWinSound(): void {
-    if (!this.soundEnabled) return;
+    const audio = this.ensureAudioContext();
+    if (!audio) return;
     try {
-      this.audioCtx ??= new AudioContext();
       const notes = [523.25, 659.25, 783.99, 1046.5];
       notes.forEach((freq, idx) => {
-        const now = this.audioCtx!.currentTime + idx * 0.08;
-        const osc = this.audioCtx!.createOscillator();
-        const gain = this.audioCtx!.createGain();
+        const now = audio.currentTime + idx * 0.08;
+        const osc = audio.createOscillator();
+        const gain = audio.createGain();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, now);
         gain.gain.setValueAtTime(0.12, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
         osc.connect(gain);
-        gain.connect(this.audioCtx!.destination);
+        gain.connect(audio.destination);
         osc.start(now);
         osc.stop(now + 0.25);
       });

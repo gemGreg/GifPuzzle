@@ -593,6 +593,11 @@ async function handleMediaProxy(request: Request): Promise<Response> {
     return jsonResponse({ error: 'Failed to fetch media.' }, upstream.status);
   }
 
+  const contentType = upstream.headers.get('Content-Type') ?? '';
+  if (!contentType.startsWith('video/') && !contentType.startsWith('image/')) {
+    return jsonResponse({ error: 'Upstream resource is not a valid image or video.' }, 415);
+  }
+
   const headers = new Headers(upstream.headers);
   headers.set('Access-Control-Allow-Origin', '*');
   headers.set('Cache-Control', 'public, max-age=86400');
@@ -686,13 +691,22 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
 
   const pieceCount = body.pieceCount === 48 ? 48 : 24;
 
+  const safePreviewUrl =
+    body.previewUrl && (body.previewUrl.startsWith('demo://') || isAllowedKlipyMediaUrl(body.previewUrl))
+      ? body.previewUrl
+      : body.mediaUrl;
+  const safeThumbUrl =
+    body.thumbUrl && (body.thumbUrl.startsWith('demo://') || isAllowedKlipyMediaUrl(body.thumbUrl))
+      ? body.thumbUrl
+      : safePreviewUrl;
+
   const puzzle: StoredPuzzle = {
     id,
     klipyId: body.klipyId ?? '',
     title: body.title.slice(0, 120),
     mediaUrl: body.mediaUrl,
-    previewUrl: body.previewUrl || body.mediaUrl,
-    thumbUrl: body.thumbUrl || body.previewUrl || body.mediaUrl,
+    previewUrl: safePreviewUrl,
+    thumbUrl: safeThumbUrl,
     width: Math.max(64, Math.min(2048, Number(body.width) || 480)),
     height: Math.max(64, Math.min(2048, Number(body.height) || 360)),
     pieceCount,
