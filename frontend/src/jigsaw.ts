@@ -805,17 +805,14 @@ export class ClassicGifJigsaw {
       const drawY = (this.boardH - drawH) / 2;
 
       ctx.save();
-      ctx.shadowColor = 'rgba(88, 101, 242, 0.55)';
-      ctx.shadowBlur = 28;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+      ctx.shadowBlur = 24;
       ctx.beginPath();
       ctx.roundRect(drawX, drawY, drawW, drawH, 14);
       ctx.save();
       ctx.clip();
       ctx.drawImage(media, drawX, drawY, drawW, drawH);
       ctx.restore();
-      ctx.strokeStyle = '#57f287';
-      ctx.lineWidth = 3;
-      ctx.stroke();
       ctx.restore();
       return;
     }

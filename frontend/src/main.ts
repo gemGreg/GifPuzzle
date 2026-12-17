@@ -13,7 +13,7 @@ import {
   submitScore,
 } from './api';
 import { createDemoAnimator } from './demoGifs';
-import { initDiscord, sharePuzzleToChat, shareScoreCardImage } from './discord';
+import { initDiscord, shareScoreCardImage } from './discord';
 import { ClassicGifJigsaw } from './jigsaw';
 import type {
   ChannelChallengeItem,
@@ -685,12 +685,6 @@ async function renderScoreCardPng(
   }
   ctx.restore();
 
-  ctx.strokeStyle = '#57f287';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.roundRect(thumbX, thumbY, thumbW, thumbH, 16);
-  ctx.stroke();
-
   // Right: Title & Live Ranking
   const rx = 304;
   ctx.fillStyle = '#ffffff';
@@ -826,27 +820,21 @@ function showVictoryPanel(
       victoryShareBtn.textContent = 'Opening challenge...';
 
       const pub = await publishPuzzle(payload.puzzle.id);
-      if (pub.postedByBot) {
-        victoryShareBtn.textContent = '✅ Challenge Opened in Chat';
-        showToast('Challenge posted to Discord chat!');
+      if (pub.published) {
+        victoryShareBtn.textContent = pub.postedByBot
+          ? '✅ Challenge Opened in Chat'
+          : '✅ Challenge Opened';
+        showToast(
+          pub.postedByBot
+            ? 'Challenge posted to Discord chat!'
+            : 'Challenge is now active in this channel!'
+        );
         return;
       }
 
       victoryShareBtn.disabled = false;
       victoryShareBtn.textContent = '🏆 Open Challenge in Chat';
-      const res = await sharePuzzleToChat({
-        puzzleId: payload.puzzle.id,
-        title: payload.puzzle.title,
-        pieceCount: payload.puzzle.pieceCount,
-        timeFormatted: formatted,
-        scores,
-        gifUrl: payload.puzzle.thumbUrl,
-      });
-      showToast(
-        res.method === 'discord'
-          ? 'Challenge & ranking sent to Discord chat!'
-          : 'Challenge & ranking copied to clipboard!'
-      );
+      showToast('Could not open challenge.');
     });
   }
 
