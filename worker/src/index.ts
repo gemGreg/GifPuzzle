@@ -441,6 +441,10 @@ async function handleShareCardUpload(request: Request, env: Env): Promise<Respon
   if (!file || typeof file === 'string') {
     return jsonResponse({ error: 'Missing PNG file.' }, 400);
   }
+  const uploadedBlob = file as unknown as Blob;
+  if (uploadedBlob.size > 2 * 1024 * 1024) {
+    return jsonResponse({ error: 'Score card image exceeds 2 MB limit.' }, 413);
+  }
 
   const upstreamForm = new FormData();
   upstreamForm.append('file', file, 'gifpuzzle-score.png');
@@ -1112,6 +1116,9 @@ async function handleSubmitScore(
   if (!puzzle) {
     return jsonResponse({ error: 'Puzzle not found.' }, 404);
   }
+  if (puzzle.createdById !== user.id && !isLocalDevRequest(request)) {
+    return jsonResponse({ error: 'Only the puzzle creator can open this challenge.' }, 403);
+  }
   if (isChallengeEnded(puzzle)) {
     const scores = await fetchScores(env, puzzleId);
     return jsonResponse({ isPersonalBest: false, rank: 0, scores, expired: true });
@@ -1169,6 +1176,9 @@ async function handlePublishPuzzle(
   if (!env.DB) {
     const puzzle = memoryPuzzles.get(puzzleId);
     if (!puzzle) return jsonResponse({ error: 'Puzzle not found.' }, 404);
+    if (puzzle.createdById !== user.id && !isLocalDevRequest(request)) {
+      return jsonResponse({ error: 'Only the puzzle creator can open this challenge.' }, 403);
+    }
     puzzle.isPublished = true;
     puzzle.isClosed = false;
     puzzle.expiresAt = puzzle.expiresAt ?? expiresAt;
@@ -1194,6 +1204,9 @@ async function handlePublishPuzzle(
 
   if (!puzzle) {
     return jsonResponse({ error: 'Puzzle not found.' }, 404);
+  }
+  if (puzzle.createdById !== user.id && !isLocalDevRequest(request)) {
+    return jsonResponse({ error: 'Only the puzzle creator can open this challenge.' }, 403);
   }
 
   const finalExpiresAt = puzzle.expiresAt ?? expiresAt;
@@ -1253,6 +1266,9 @@ async function handleCancelPuzzle(
 
   if (!puzzle) {
     return jsonResponse({ error: 'Puzzle not found.' }, 404);
+  }
+  if (puzzle.createdById !== user.id && !isLocalDevRequest(request)) {
+    return jsonResponse({ error: 'Only the puzzle creator can open this challenge.' }, 403);
   }
   if (puzzle.createdById !== user.id) {
     return jsonResponse({ error: 'Only the challenge author can end it.' }, 403);
@@ -1363,10 +1379,12 @@ async function handleDiscordInteraction(request: Request, env: Env): Promise<Res
 
 async function handleConsumePendingLaunch(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
-  const userId = url.searchParams.get('userId')?.trim() ?? '';
-  if (!userId) {
-    return jsonResponse({ puzzleId: null });
+  const queryUserId = url.searchParams.get('userId')?.trim() ?? '';
+  const user = await authenticateRequest(request, env, { userId: queryUserId });
+  if (!user) {
+    return jsonResponse({ puzzleId: null }, 401);
   }
+  const userId = user.id;
 
   const maxAgeMs = 120 * 1000;
   const cutoff = Date.now() - maxAgeMs;

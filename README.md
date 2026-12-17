@@ -1,104 +1,51 @@
-# GifPuzzle — 24-Piece Discord GIF Jigsaw Activity
+# GIF Puzzle — Discord Animated Jigsaw Activity
 
-A classic **24-piece** animated GIF jigsaw puzzle built as a **Discord Activity** (Embedded App SDK), powered by **Klipy** for GIF search and hosted on **Cloudflare Pages + Workers + D1**.
+A classic **24-piece** or **48-piece** animated GIF jigsaw puzzle built as a **Discord Activity** + companion **Discord Bot**, powered by **Klipy** for live GIF search and hosted as a single unified **Cloudflare Worker (with Static Assets + D1)**.
 
 ## Features
-- **Classic 24-piece jigsaw:** `6×4` for landscape/square GIFs and `4×6` for portrait GIFs.
-- **No rotation, no flipping:** Pure drag-and-drop with classic free-form group snapping anywhere on the board.
-- **Synchronized animated pieces:** Slices the playing MP4/WebM loop live at 60 FPS on HTML5 Canvas so every piece stays in sync.
-- **Klipy GIF Search:** Search and browse trending GIFs via Klipy's API (includes built-in animated demo puzzles if no API key is configured yet).
-- **Shared Puzzles & Leaderboards:** Every puzzle gets a unique ID + deterministic shuffle seed so friends solve the exact same cut and compete on solve time.
-- **Works in Discord & Browser:** Uses `@discord/embedded-app-sdk` inside Discord and automatically falls back to a local guest user when opened directly in a normal browser.
+- **Classic organic jigsaw shapes:** Irregular jittered contours, smooth Catmull-Rom interlocking tabs, and rounded outer corners — **24 pcs** (`6×4` / `4×6`) or **48 pcs** (`8×6` / `6×8`), no rotation and no flipping.
+- **Live synchronized animation:** Slices the playing MP4/WebM loop at 60 FPS on HTML5 Canvas with high-DPI touch & mouse dragging and classic free-form group snapping.
+- **3–2–1–GO countdown:** Full-screen countdown before pieces unlock and the timer starts.
+- **Klipy live GIF search:** Search-as-you-type with relevance filtering, pagination, and a 2-column mobile grid.
+- **24-hour Channel Challenges & Wordle-style Bot Scoreboard:**
+  - Opening a challenge posts a single embed with the animated GIF thumbnail, Top 5 leaderboard, and a clickable **🧩 Solve This GIF** button (`LAUNCH_ACTIVITY`).
+  - When new players solve or improve their score, the bot edits the existing chat message in place (or reposts at the bottom if ≥10 newer messages have appeared).
+  - Returning players jump straight to their completed GIF + ranking with a **Play again to improve score** button.
+  - Challenge authors can end their own challenge early (with a confirmation dialog).
+- **Security:** HMAC-SHA256 signed Discord session tokens, Ed25519 signature verification on Discord interactions, server-side solve-time verification, and strict Klipy CDN allowlist on the media proxy.
 
 ---
 
 ## Project Structure
 ```text
 GifPuzzle/
-├── frontend/          # Vite + TypeScript + HTML5 Canvas + Discord Embedded App SDK
-└── worker/            # Cloudflare Worker + D1 (Discord OAuth, Klipy proxy, puzzles & scores)
+├── wrangler.toml           # Unified Cloudflare Worker + Static Assets + D1 config
+├── assets/logo.jpg         # App icon for Discord Developer Portal
+├── frontend/               # Vite + TypeScript + HTML5 Canvas + Discord Embedded App SDK
+│   └── public/
+│       ├── terms.html      # Hosted at /terms.html
+│       └── privacy.html    # Hosted at /privacy.html
+└── worker/                 # Cloudflare Worker API, D1 persistence, Klipy proxy & Bot interactions
 ```
 
 ---
 
-## Prerequisites
-- **Node.js 20+** (includes `npm`)
-- A **Klipy** account & App Key
-- A **Discord Application** (from the [Discord Developer Portal](https://discord.com/developers/applications))
-- A free **Cloudflare** account (for hosting on Pages + Workers + D1)
-
----
-
-## 1. Local Setup
-
-### Backend (`worker/`)
-```powershell
-cd worker
-npm install
-Copy-Item .dev.vars.example .dev.vars
-```
-Edit `worker/.dev.vars` and fill in your `KLIPY_APP_KEY`, `DISCORD_CLIENT_ID`, and `DISCORD_CLIENT_SECRET`.
-
-Initialize the local D1 SQLite database and start the worker:
-```powershell
-npm run db:init:local
-npm run dev
-```
-The worker runs on `http://127.0.0.1:8787`.
-
-### Frontend (`frontend/`)
-In a second terminal:
-```powershell
-cd frontend
-npm install
-Copy-Item .env.example .env
-```
-Edit `frontend/.env` and set `VITE_DISCORD_CLIENT_ID`.
-
-Start the Vite dev server:
-```powershell
-npm run dev
-```
-Open `http://localhost:5173` in your browser to play immediately (even without Discord).
-
----
-
-## 2. Testing Inside Discord (Local Tunnel)
-1. Install `cloudflared` and expose the Vite dev server:
-   ```powershell
-   cloudflared tunnel --url http://localhost:5173
-   ```
-2. In the **Discord Developer Portal** → your App → **Activities**:
-   - Enable **Activities**.
-   - Under **URL Mappings**, map `/` to your `trycloudflare.com` tunnel URL (without `https://`).
-   - Under **OAuth2**, add a redirect URL (`https://127.0.0.1` is fine for Activities).
-3. Enable **Developer Mode** in Discord (`User Settings → Advanced`), join a voice channel or text channel in your test server, click the **Activities (Rocket)** icon, and launch your app!
-
----
-
-## 3. Deploying to Cloudflare (Free Tier)
-
-### Create & Initialize Production D1 Database
-```powershell
-cd worker
-npx wrangler d1 create gifpuzzle-db
-```
-Copy the printed `database_id` into `worker/wrangler.toml`, then run:
-```powershell
-npm run db:init:remote
-npx wrangler secret put DISCORD_CLIENT_ID
-npx wrangler secret put DISCORD_CLIENT_SECRET
-npx wrangler secret put KLIPY_APP_KEY
-npm run deploy
-```
-
-### Deploy Frontend to Cloudflare Pages
-1. Build `frontend/`:
-   ```powershell
-   cd frontend
-   npm run build
-   ```
-2. Deploy `frontend/dist` to **Cloudflare Pages** (either via Git integration or `npx wrangler pages deploy dist`).
-3. In the **Discord Developer Portal → Activities → URL Mappings**:
-   - Map `/` → your Cloudflare Pages domain (`your-app.pages.dev`)
-   - Map `/api` → your Cloudflare Worker domain (`gifpuzzle-worker.<your-subdomain>.workers.dev`)
+## Deployment (Cloudflare Workers Git Builds)
+1. **Build settings** (`Settings → Builds`):
+   - **Root directory:** `/`
+   - **Build command:** `npm --prefix frontend ci && npm --prefix frontend run build`
+   - **Deploy command:** `npx wrangler deploy`
+   - **Build variable:** `VITE_DISCORD_CLIENT_ID`
+2. **Runtime Secrets** (`Settings → Runtime variables and secrets`):
+   - `DISCORD_CLIENT_ID`
+   - `DISCORD_CLIENT_SECRET`
+   - `DISCORD_BOT_TOKEN`
+   - `DISCORD_PUBLIC_KEY`
+   - `KLIPY_APP_KEY`
+3. **Database Binding:** Attach your D1 database (`gifpuzzle-db`) as `DB` (tables auto-initialize on first request).
+4. **Discord Developer Portal:**
+   - **General Information:** Set `Interactions Endpoint URL` to `https://<your-worker>.workers.dev/api/interactions`, `Terms of Service URL` to `/terms.html`, and `Privacy Policy URL` to `/privacy.html`.
+   - **Activities → Settings:** Enable Activities (Web, iOS, Android).
+   - **Activities → URL Mappings:** Map `/` → `<your-worker>.workers.dev` (without `https://`).
+   - **OAuth2 → Redirects:** Add `https://127.0.0.1`.
+   - **Installation → Guild Install:** Scopes `applications.commands` + `bot`; Permissions `Send Messages`, `Embed Links`, `Read Message History`.

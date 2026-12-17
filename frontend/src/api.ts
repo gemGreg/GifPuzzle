@@ -233,7 +233,7 @@ export async function consumePendingLaunch(userId: string): Promise<string | nul
   try {
     const res = await fetch(
       `${getApiBase()}/pending-launch?userId=${encodeURIComponent(userId)}&t=${Date.now()}`,
-      { cache: 'no-store' }
+      { cache: 'no-store', headers: { ...getAuthHeaders() } }
     );
     if (!res.ok) return null;
     const data = (await res.json()) as { puzzleId?: string | null };

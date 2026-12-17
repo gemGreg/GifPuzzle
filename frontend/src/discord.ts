@@ -155,7 +155,7 @@ function buildChallengeMessage(options: {
   } else if (options.timeFormatted) {
     lines.push(`⏱️ Solved in **${options.timeFormatted}** — can you beat my time?`);
   } else {
-    lines.push('Can you solve this animated 24-piece GIF faster? Open to play!');
+    lines.push(`Can you solve this animated ${pcs}-piece GIF faster? Open to play!`);
   }
 
   return lines.join('\n');
