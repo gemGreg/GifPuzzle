@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — GIF Puzzle</title>
+    <style>
+      :root {
+        color-scheme: dark light;
+        --bg: #1e1f22;
+        --card: #2b2d31;
+        --text: #f2f3f5;
+        --muted: #b5bac1;
+        --accent: #5865f2;
+        --border: rgba(255, 255, 255, 0.08);
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #f2f3f5;
+          --card: #ffffff;
+          --text: #060607;
+          --muted: #4e5058;
+          --border: rgba(0, 0, 0, 0.1);
+        }
+      }
+      body {
+        margin: 0;
+        padding: 32px 16px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: 'gg sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+        line-height: 1.6;
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 32px;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 28px;
+      }
+      .updated {
+        color: var(--muted);
+        font-size: 13px;
+        margin-bottom: 24px;
+      }
+      h2 {
+        margin-top: 24px;
+        font-size: 18px;
+      }
+      p,
+      li {
+        color: var(--muted);
+        font-size: 15px;
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>🔒 GIF Puzzle — Privacy Policy</h1>
+      <div class="updated">Last updated: December 17, 2026</div>
+
+      <p>
+        This Privacy Policy explains what limited data <strong>GIF Puzzle</strong> collects,
+        how it is used, and how you can request its deletion.
+      </p>
+
+      <h2>1. Data We Collect</h2>
+      <p>We collect only the minimum data required to run puzzles and leaderboards:</p>
+      <ul>
+        <li>
+          <strong>Discord Identity (via the <code>identify</code> scope):</strong> your Discord
+          User ID, display name / username, and avatar URL — used to show your name on puzzle
+          leaderboards and allow challenge authors to end their own challenges.
+        </li>
+        <li>
+          <strong>Gameplay &amp; Challenge Data:</strong> puzzle solve times, selected Klipy GIF
+          URL, piece count (24 or 48), puzzle seed, Discord Channel ID, and the bot's scoreboard
+          Message ID (so the bot can update the same scoreboard message).
+        </li>
+        <li>
+          <strong>Temporary Session &amp; Launch Data:</strong> short-lived launch pointers
+          (automatically deleted on open or after 2 minutes) and puzzle start timestamps for
+          basic anti-cheat verification.
+        </li>
+      </ul>
+
+      <h2>2. What We Do NOT Collect</h2>
+      <ul>
+        <li>We <strong>never</strong> read, log, or store Discord chat message content.</li>
+        <li>We do not collect email addresses, real names, payment information, or private DMs.</li>
+        <li>We do not sell, rent, or share user data with advertisers or data brokers.</li>
+      </ul>
+
+      <h2>3. Third-Party Services</h2>
+      <ul>
+        <li>
+          <strong>Discord:</strong> authentication, Activity embedding, and posting/updating
+          scoreboard messages via Discord's API.
+        </li>
+        <li>
+          <strong>Klipy:</strong> GIF search queries are sent to Klipy's API to retrieve
+          animated GIFs.
+        </li>
+        <li>
+          <strong>Cloudflare:</strong> hosts the application and stores puzzle/leaderboard data
+          in Cloudflare D1.
+        </li>
+      </ul>
+
+      <h2>4. Data Retention &amp; Deletion</h2>
+      <p>
+        Challenges remain active for 24 hours (or until ended by their author). Leaderboard
+        records are stored only to display puzzle results. If you want your Discord User ID and
+        all associated scores removed from our database, please open a deletion request on our
+        <a href="https://github.com/gemGreg/GifPuzzle/issues">GitHub repository</a> and we will
+        delete your data promptly.
+      </p>
+
+      <h2>5. Related Documents</h2>
+      <p>
+        See also our <a href="/terms.html">Terms of Service</a>.
+      </p>
+    </main>
+  </body>
+</html>
