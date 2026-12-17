@@ -175,7 +175,7 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
             class="text-input"
             id="searchInput"
             type="text"
-            placeholder="Search Klipy GIFs (e.g., cat, dance, fail)..."
+            placeholder="Search KLIPY"
             value="${escapeHtml(initialQuery)}"
           />
           <select class="select-input" id="pieceCountSelect" title="Number of puzzle pieces">
@@ -201,6 +201,9 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
           </div>
           <div id="loadMoreWrap" style="display:none;text-align:center;margin-top:16px;">
             <button class="btn" id="loadMoreBtn" type="button">Load More GIFs</button>
+          </div>
+          <div style="text-align:center;margin-top:18px;font-size:11px;color:var(--text-muted);opacity:0.75;">
+            Powered by KLIPY
           </div>
         </section>
       </div>
