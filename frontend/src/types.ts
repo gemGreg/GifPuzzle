@@ -21,6 +21,7 @@ export interface PuzzleRecord {
   title: string;
   mediaUrl: string;
   previewUrl: string;
+  thumbUrl?: string;
   width: number;
   height: number;
   pieceCount?: number;

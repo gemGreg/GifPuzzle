@@ -134,6 +134,7 @@ function buildChallengeMessage(options: {
   pieceCount?: number;
   timeFormatted?: string;
   scores?: ScoreEntry[];
+  gifUrl?: string;
 }): string {
   const pcs = options.pieceCount === 48 ? 48 : 24;
   const medals = ['🥇', '🥈', '🥉'];
@@ -158,6 +159,15 @@ function buildChallengeMessage(options: {
     lines.push(`Can you solve this animated ${pcs}-piece GIF faster? Open to play!`);
   }
 
+  if (
+    options.gifUrl &&
+    options.gifUrl.startsWith('https://') &&
+    !options.gifUrl.endsWith('.mp4') &&
+    !options.gifUrl.endsWith('.webm')
+  ) {
+    lines.push(options.gifUrl);
+  }
+
   return lines.join('\n');
 }
 
@@ -167,6 +177,7 @@ export async function sharePuzzleToChat(options: {
   pieceCount?: number;
   timeFormatted?: string;
   scores?: ScoreEntry[];
+  gifUrl?: string;
 }): Promise<{ shared: boolean; method: 'discord' | 'clipboard'; message: string }> {
   const message = buildChallengeMessage(options);
 

@@ -840,6 +840,7 @@ function showVictoryPanel(
         pieceCount: payload.puzzle.pieceCount,
         timeFormatted: formatted,
         scores,
+        gifUrl: payload.puzzle.thumbUrl,
       });
       showToast(
         res.method === 'discord'
