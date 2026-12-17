@@ -330,11 +330,12 @@ function normalizeKlipyItem(raw: KlipyGifRaw): GifItem | null {
     file.md?.gif;
 
   const previewFormat =
-    file.sm?.mp4 ??
-    file.xs?.mp4 ??
-    file.md?.mp4 ??
-    file.sm?.gif ??
+    file.xs?.webp ??
+    file.sm?.webp ??
     file.xs?.gif ??
+    file.sm?.gif ??
+    file.md?.webp ??
+    file.xs?.mp4 ??
     playFormat;
 
   const thumbFormat =
@@ -476,30 +477,6 @@ async function handleShareCardUpload(request: Request, env: Env): Promise<Respon
   return jsonResponse({ mediaUrl });
 }
 
-function normalizeText(value: string): string {
-  return value
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s-]/g, ' ');
-}
-
-function matchesSearchQuery(raw: KlipyGifRaw, query: string): boolean {
-  const normQuery = normalizeText(query).trim();
-  if (!normQuery) return true;
-
-  const haystack = normalizeText(`${raw.title ?? ''} ${raw.slug ?? ''}`);
-  const words = normQuery.split(/\s+/).filter((w) => w.length >= 2);
-  if (words.length === 0) return haystack.includes(normQuery);
-
-  return words.some((word) => {
-    if (word.length <= 3) {
-      return new RegExp(`(^|[\\s-])${word}([\\s-]|$)`).test(haystack);
-    }
-    return haystack.includes(word);
-  });
-}
-
 async function handleKlipyGifs(
   request: Request,
   env: Env,
@@ -513,8 +490,9 @@ async function handleKlipyGifs(
   const url = new URL(request.url);
   const query = url.searchParams.get('q')?.trim() ?? '';
   const page = Math.max(1, Number(url.searchParams.get('page') ?? '1') || 1);
-  const perPage = Math.min(50, Math.max(8, Number(url.searchParams.get('per_page') ?? '36') || 36));
+  const perPage = Math.min(36, Math.max(8, Number(url.searchParams.get('per_page') ?? '20') || 20));
   const customerId = url.searchParams.get('customer_id')?.trim() || 'anon';
+  const locale = url.searchParams.get('locale')?.trim();
 
   const endpoint =
     mode === 'search' && query.length > 0
@@ -528,7 +506,10 @@ async function handleKlipyGifs(
   klipyUrl.searchParams.set('page', String(page));
   klipyUrl.searchParams.set('per_page', String(perPage));
   klipyUrl.searchParams.set('customer_id', customerId);
-  klipyUrl.searchParams.set('content_filter', 'medium');
+  klipyUrl.searchParams.set('content_filter', 'low');
+  if (locale && /^[a-z]{2}(-[A-Z]{2})?$/i.test(locale)) {
+    klipyUrl.searchParams.set('locale', locale.slice(0, 2).toLowerCase());
+  }
 
   const res = await fetch(klipyUrl.toString(), {
     headers: { Accept: 'application/json' },
@@ -543,36 +524,19 @@ async function handleKlipyGifs(
     data?: { data?: KlipyGifRaw[]; has_next?: boolean };
   };
 
-  // Exclude ads or non-GIF entries
+  // Trust Klipy's own tag & semantic ranking (only exclude ads / non-GIF entries)
   const rawList = (Array.isArray(payload?.data?.data) ? payload.data.data : []).filter(
     (item) => !item.type || item.type === 'gif'
   );
 
-  let filteredRaw = rawList;
-  if (mode === 'search' && query.length >= 2) {
-    const directMatches = rawList.filter((raw) => matchesSearchQuery(raw, query));
-    // If we found enough direct text matches, drop unrelated fuzzy padding from Klipy
-    if (directMatches.length >= 4) {
-      filteredRaw = directMatches;
-    } else if (directMatches.length > 0) {
-      // Keep direct matches first, plus only top Klipy-ranked items (avoiding tail noise)
-      const directIds = new Set(directMatches.map((r) => r.id));
-      const extras = rawList.filter((r) => !directIds.has(r.id)).slice(0, 8);
-      filteredRaw = [...directMatches, ...extras];
-    } else {
-      // Translated/semantic matches (e.g. Polish query -> English titles): keep top Klipy results
-      filteredRaw = rawList.slice(0, 20);
-    }
-  }
-
-  const items = filteredRaw
+  const items = rawList
     .map(normalizeKlipyItem)
     .filter((item): item is GifItem => item !== null);
 
   return jsonResponse({
     configured: true,
     items,
-    hasNext: Boolean(payload?.data?.has_next) && items.length >= 8,
+    hasNext: Boolean(payload?.data?.has_next) && items.length > 0,
   });
 }
 

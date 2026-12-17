@@ -482,6 +482,32 @@ export class ClassicGifJigsaw {
 
   private onTouchPrevent = (e: TouchEvent): void => {
     if (e.cancelable) e.preventDefault();
+    if (this.video && this.video.paused) {
+      this.video.play().catch(() => {});
+    }
+  };
+
+  private onAppResume = (): void => {
+    if (this.destroyed || document.visibilityState === 'hidden') return;
+
+    // Re-initialize canvas transform/backing store (mobile WebViews can purge it in background)
+    this.handleResize();
+
+    // Resume or reload the animated GIF video stream paused by iOS/Android
+    if (this.video) {
+      if (this.video.readyState < 2) {
+        try {
+          this.video.load();
+        } catch {
+          // Ignore
+        }
+      }
+      this.video.play().catch(() => {});
+    }
+
+    // Restart requestAnimationFrame loop in case the mobile OS suspended it
+    cancelAnimationFrame(this.rafId);
+    this.startLoop();
   };
 
   private bindPointerEvents(): void {
@@ -491,6 +517,9 @@ export class ClassicGifJigsaw {
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
     window.addEventListener('pointercancel', this.onPointerUp);
+    document.addEventListener('visibilitychange', this.onAppResume);
+    window.addEventListener('focus', this.onAppResume);
+    window.addEventListener('pageshow', this.onAppResume);
   }
 
   private unbindPointerEvents(): void {
@@ -500,6 +529,9 @@ export class ClassicGifJigsaw {
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerUp);
+    document.removeEventListener('visibilitychange', this.onAppResume);
+    window.removeEventListener('focus', this.onAppResume);
+    window.removeEventListener('pageshow', this.onAppResume);
   }
 
   private getCanvasPoint(e: PointerEvent): { x: number; y: number } {

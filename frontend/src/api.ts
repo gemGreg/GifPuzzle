@@ -26,13 +26,16 @@ export function getPlayableMediaUrl(mediaUrl: string): string {
 
 export async function fetchTrendingGifs(
   customerId: string,
-  page = 1
+  page = 1,
+  signal?: AbortSignal
 ): Promise<GifSearchResponse> {
   try {
+    const locale = navigator.language?.slice(0, 2) || 'en';
     const res = await fetch(
-      `${getApiBase()}/gifs/trending?per_page=36&page=${page}&customer_id=${encodeURIComponent(
+      `${getApiBase()}/gifs/trending?per_page=20&page=${page}&customer_id=${encodeURIComponent(
         customerId
-      )}`
+      )}&locale=${encodeURIComponent(locale)}`,
+      { signal }
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as {
@@ -44,7 +47,10 @@ export async function fetchTrendingGifs(
       return { configured: false, items: DEMO_GIFS, hasNext: false, usingFallback: true };
     }
     return { configured: true, items: data.items, hasNext: Boolean(data.hasNext) };
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
     return { configured: false, items: DEMO_GIFS, hasNext: false, usingFallback: true };
   }
 }
@@ -52,18 +58,23 @@ export async function fetchTrendingGifs(
 export async function searchKlipyGifs(
   query: string,
   customerId: string,
-  page = 1
+  page = 1,
+  signal?: AbortSignal
 ): Promise<GifSearchResponse> {
   const trimmed = query.trim();
   if (!trimmed) {
-    return fetchTrendingGifs(customerId, page);
+    return fetchTrendingGifs(customerId, page, signal);
   }
 
   try {
+    const locale = navigator.language?.slice(0, 2) || 'en';
     const res = await fetch(
       `${getApiBase()}/gifs/search?q=${encodeURIComponent(
         trimmed
-      )}&per_page=36&page=${page}&customer_id=${encodeURIComponent(customerId)}`
+      )}&per_page=20&page=${page}&customer_id=${encodeURIComponent(
+        customerId
+      )}&locale=${encodeURIComponent(locale)}`,
+      { signal }
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as {
@@ -75,7 +86,10 @@ export async function searchKlipyGifs(
       return { configured: false, items: DEMO_GIFS, hasNext: false, usingFallback: true };
     }
     return { configured: true, items: data.items, hasNext: Boolean(data.hasNext) };
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
     return { configured: false, items: DEMO_GIFS, hasNext: false, usingFallback: true };
   }
 }

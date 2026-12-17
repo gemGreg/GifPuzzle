@@ -39,6 +39,7 @@ let timerInterval: number | null = null;
 let countdownTimer: number | null = null;
 let demoPreviewRaf = 0;
 let searchDebounceTimer: number | null = null;
+let searchAbortController: AbortController | null = null;
 
 function formatTime(ms: number): string {
   const totalSec = ms / 1000;
@@ -117,6 +118,10 @@ function cleanupDemoPreviews(): void {
     window.clearTimeout(searchDebounceTimer);
     searchDebounceTimer = null;
   }
+  if (searchAbortController) {
+    searchAbortController.abort();
+    searchAbortController = null;
+  }
 }
 
 function renderUserPill(): string {
@@ -145,12 +150,26 @@ function createThumbElement(
     demoUpdaters.push(animator.update);
     return animator.canvas;
   }
+
+  // Use lightweight lazy-loaded <img> for WebP/GIF/JPG thumbnails (0 hardware video decoders on mobile!)
+  const lower = previewUrl.toLowerCase();
+  if (!lower.endsWith('.mp4') && !lower.endsWith('.webm')) {
+    const img = document.createElement('img');
+    img.src = getPlayableMediaUrl(previewUrl);
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.alt = '';
+    return img;
+  }
+
+  // Fallback for older saved challenges whose previewUrl was an MP4
   const video = document.createElement('video');
   video.src = getPlayableMediaUrl(previewUrl);
   video.autoplay = true;
   video.loop = true;
   video.muted = true;
   video.playsInline = true;
+  video.preload = 'metadata';
   return video;
 }
 
@@ -265,10 +284,16 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     const bannerSlot = document.getElementById('bannerSlot');
     if (!grid || !bannerSlot) return;
 
+    if (searchAbortController) {
+      searchAbortController.abort();
+    }
+    searchAbortController = new AbortController();
+    const { signal } = searchAbortController;
+
     if (!append) {
       currentQuery = query;
       currentPage = 1;
-      grid.innerHTML = '<div class="empty-state">Searching Klipy...</div>';
+      grid.innerHTML = '<div class="empty-state">Searching KLIPY...</div>';
       loadMoreWrap.style.display = 'none';
       gifSectionHeading.textContent = query.trim()
         ? `🔍 Results for "${query.trim()}"`
@@ -278,9 +303,15 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
       loadMoreBtn.textContent = 'Loading...';
     }
 
-    const res = query.trim()
-      ? await searchKlipyGifs(query, currentUser.id, currentPage)
-      : await fetchTrendingGifs(currentUser.id, currentPage);
+    let res;
+    try {
+      res = query.trim()
+        ? await searchKlipyGifs(query, currentUser.id, currentPage, signal)
+        : await fetchTrendingGifs(currentUser.id, currentPage, signal);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      return;
+    }
 
     // Ignore stale responses if the user already typed something newer
     if (requestId !== latestSearchId) return;
@@ -316,7 +347,7 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     searchDebounceTimer = window.setTimeout(() => {
       searchDebounceTimer = null;
       void loadGifs(query);
-    }, 300);
+    }, 400);
   });
 
   searchForm.addEventListener('submit', (e) => {
