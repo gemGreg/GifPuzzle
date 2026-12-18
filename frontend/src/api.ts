@@ -229,6 +229,30 @@ export async function publishPuzzle(
   }
 }
 
+export async function postPuzzleShareCard(
+  puzzleId: string,
+  pngBlob: Blob,
+  channelId: string | null
+): Promise<{ postedByBot: boolean }> {
+  try {
+    const form = new FormData();
+    form.append('file', pngBlob, 'gifpuzzle-score.png');
+    if (channelId) {
+      form.append('channelId', channelId);
+    }
+    const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}/share-card`, {
+      method: 'POST',
+      headers: { ...getAuthHeaders() },
+      body: form,
+    });
+    if (!res.ok) return { postedByBot: false };
+    const data = (await res.json()) as { postedByBot?: boolean };
+    return { postedByBot: Boolean(data.postedByBot) };
+  } catch {
+    return { postedByBot: false };
+  }
+}
+
 export async function cancelPuzzle(puzzleId: string, userId: string): Promise<boolean> {
   try {
     const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}/cancel`, {

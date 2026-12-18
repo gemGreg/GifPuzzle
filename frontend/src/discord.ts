@@ -135,6 +135,7 @@ function buildChallengeMessage(options: {
   timeFormatted?: string;
   scores?: ScoreEntry[];
   gifUrl?: string;
+  currentUserId?: string;
 }): string {
   const pcs = options.pieceCount === 48 ? 48 : 24;
   const medals = ['🥇', '🥈', '🥉'];
@@ -148,7 +149,14 @@ function buildChallengeMessage(options: {
       const prefix = medals[idx] ?? `#${idx + 1}`;
       lines.push(`${prefix} **${s.username}** — ${formatLeaderboardTime(s.timeMs)}`);
     });
-    if (options.scores.length > 5) {
+    const myIdx = options.currentUserId
+      ? options.scores.findIndex((s) => s.userId === options.currentUserId)
+      : -1;
+    if (myIdx >= 5) {
+      const me = options.scores[myIdx];
+      lines.push('⋯');
+      lines.push(`#${myIdx + 1} **${me.username}** — ${formatLeaderboardTime(me.timeMs)}`);
+    } else if (options.scores.length > 5) {
       lines.push(`…and ${options.scores.length - 5} more players`);
     }
     lines.push('');
@@ -169,6 +177,7 @@ export async function sharePuzzleToChat(options: {
   timeFormatted?: string;
   scores?: ScoreEntry[];
   gifUrl?: string;
+  currentUserId?: string;
 }): Promise<{ shared: boolean; method: 'discord' | 'clipboard'; message: string }> {
   const message = buildChallengeMessage(options);
 

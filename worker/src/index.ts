@@ -485,6 +485,82 @@ async function handleShareCardUpload(request: Request, env: Env): Promise<Respon
   return jsonResponse({ mediaUrl });
 }
 
+async function handlePostPuzzleShareCard(
+  request: Request,
+  env: Env,
+  puzzleId: string
+): Promise<Response> {
+  const user = await authenticateRequest(request, env, { userId: 'local' });
+  if (!user) {
+    return jsonResponse({ postedByBot: false, error: 'Unauthorized.' }, 401);
+  }
+
+  const botToken = env.DISCORD_BOT_TOKEN?.trim();
+  if (!botToken) {
+    return jsonResponse({ postedByBot: false });
+  }
+
+  const formData = await request.formData();
+  const file = formData.get('file');
+  if (!file || typeof file === 'string') {
+    return jsonResponse({ postedByBot: false, error: 'Missing PNG file.' }, 400);
+  }
+  const uploadedBlob = file as unknown as Blob;
+  if (uploadedBlob.size > 2 * 1024 * 1024) {
+    return jsonResponse({ postedByBot: false, error: 'Score card image exceeds 2 MB limit.' }, 413);
+  }
+
+  let channelId = (formData.get('channelId')?.toString() ?? '').trim();
+  if (!channelId) {
+    if (env.DB) {
+      await ensureDbSchema(env.DB);
+      const row = (await env.DB.prepare('SELECT channel_id AS channelId FROM puzzles WHERE id = ?')
+        .bind(puzzleId)
+        .first()) as { channelId?: string | null } | null;
+      channelId = row?.channelId?.trim() ?? '';
+    } else {
+      channelId = memoryPuzzles.get(puzzleId)?.channelId?.trim() ?? '';
+    }
+  }
+
+  if (!channelId || !/^\d{15,22}$/.test(channelId)) {
+    return jsonResponse({ postedByBot: false });
+  }
+
+  const buffer = await uploadedBlob.arrayBuffer();
+  const pngFile = new File([buffer], 'gifpuzzle-score.png', {
+    type: uploadedBlob.type || 'image/png',
+  });
+
+  const payloadForm = new FormData();
+  payloadForm.append('files[0]', pngFile);
+  payloadForm.append(
+    'payload_json',
+    JSON.stringify({
+      attachments: [{ id: 0, filename: 'gifpuzzle-score.png' }],
+    })
+  );
+
+  try {
+    const discordRes = await fetch(
+      `https://discord.com/api/v10/channels/${channelId}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bot ${botToken}`,
+        },
+        body: payloadForm,
+      }
+    );
+    if (!discordRes.ok) {
+      return jsonResponse({ postedByBot: false, status: discordRes.status });
+    }
+    return jsonResponse({ postedByBot: true });
+  } catch {
+    return jsonResponse({ postedByBot: false });
+  }
+}
+
 async function handleKlipyGifs(
   request: Request,
   env: Env,
@@ -1484,6 +1560,11 @@ export default {
       const scoreMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/scores$/);
       if (scoreMatch && request.method === 'POST') {
         return await handleSubmitScore(request, env, scoreMatch[1]);
+      }
+
+      const shareCardMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/share-card$/);
+      if (shareCardMatch && request.method === 'POST') {
+        return await handlePostPuzzleShareCard(request, env, shareCardMatch[1]);
       }
 
       return jsonResponse({ error: 'Not found.' }, 404);

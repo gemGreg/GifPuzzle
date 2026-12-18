@@ -8,12 +8,13 @@ import {
   fetchTrendingGifs,
   getPlayableMediaUrl,
   markPuzzleStarted,
+  postPuzzleShareCard,
   publishPuzzle,
   searchKlipyGifs,
   submitScore,
 } from './api';
 import { createDemoAnimator } from './demoGifs';
-import { initDiscord, sharePuzzleToChat, shareScoreCardImage } from './discord';
+import { initDiscord, sharePuzzleToChat } from './discord';
 import { ClassicGifJigsaw } from './jigsaw';
 import type {
   ChannelChallengeItem,
@@ -893,7 +894,7 @@ function showVictoryPanel(
   panel.querySelector('#shareCardImgBtn')!.addEventListener('click', async () => {
     const btn = panel.querySelector('#shareCardImgBtn') as HTMLButtonElement;
     btn.disabled = true;
-    btn.textContent = 'Generating card...';
+    btn.textContent = 'Sharing results...';
     let latestScores = scores;
     try {
       const fresh = await fetchPuzzle(payload.puzzle.id);
@@ -905,39 +906,34 @@ function showVictoryPanel(
     }
     const media = activeEngine?.getCurrentMediaSource() ?? null;
     const blob = await renderScoreCardPng(latestScores, media, payload.puzzle.pieceCount ?? 24);
+    if (blob) {
+      const botRes = await postPuzzleShareCard(payload.puzzle.id, blob, currentChannelId);
+      if (botRes.postedByBot) {
+        btn.disabled = false;
+        btn.textContent = '🖼️ Share GIF Thumbnail + Ranking';
+        showToast('Score card posted to Discord chat!');
+        return;
+      }
+    }
+
+    // No bot in channel: identical shareLink flow on both PC and mobile
+    const linkRes = await sharePuzzleToChat({
+      puzzleId: payload.puzzle.id,
+      title: payload.puzzle.title,
+      pieceCount: payload.puzzle.pieceCount,
+      timeFormatted: formatted,
+      scores: latestScores,
+      currentUserId: currentUser.id,
+    });
     btn.disabled = false;
     btn.textContent = '🖼️ Share GIF Thumbnail + Ranking';
-    if (!blob) {
-      showToast('Could not generate score card.');
-      return;
-    }
-    const res = await shareScoreCardImage(blob);
-    if (res.shared) {
-      showToast(
-        res.method === 'discord'
-          ? 'Score card opened in Discord share dialog!'
-          : 'Score card PNG downloaded!'
-      );
-    } else if (res.unsupported) {
-      const linkRes = await sharePuzzleToChat({
-        puzzleId: payload.puzzle.id,
-        title: payload.puzzle.title,
-        pieceCount: payload.puzzle.pieceCount,
-        timeFormatted: formatted,
-        scores: latestScores,
-      });
-      showToast(
-        linkRes.shared
-          ? linkRes.method === 'discord'
-            ? 'Ranking & challenge link shared to Discord!'
-            : 'Ranking & challenge link copied to clipboard!'
-          : 'Could not share ranking on this device.'
-      );
-    } else {
-      console.error('Share score card failed:', res.error);
-      const shortErr = res.error ? ` (${res.error.slice(0, 90)})` : '';
-      showToast(`Could not upload score card to Discord.${shortErr}`);
-    }
+    showToast(
+      linkRes.shared
+        ? linkRes.method === 'discord'
+          ? 'Ranking & challenge link shared to Discord!'
+          : 'Ranking & challenge link copied to clipboard!'
+        : 'Could not share ranking on this device.'
+    );
   });
 
   panel.querySelector('#replayBtn')!.addEventListener('click', () => {
