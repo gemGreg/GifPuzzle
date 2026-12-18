@@ -226,10 +226,16 @@ export async function shareScoreCardImage(
       await discordSdk.commands.openShareMomentDialog({ mediaUrl });
       return { shared: true, method: 'discord' };
     } catch (err) {
+      const errorMsg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null
+          ? (err as { message?: string }).message || JSON.stringify(err)
+          : String(err);
       return {
         shared: false,
         method: 'discord',
-        error: err instanceof Error ? err.message : 'Share failed',
+        error: errorMsg || 'Share failed',
       };
     }
   }
