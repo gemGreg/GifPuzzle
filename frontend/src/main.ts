@@ -685,8 +685,12 @@ async function renderScoreCardPng(
   media: CanvasImageSource | null,
   pieceCount = 24
 ): Promise<Blob | null> {
+  const top = scores.slice(0, 5);
+  const myIdx = scores.findIndex((s) => s.userId === currentUser.id);
+  const extraMeEntry = myIdx >= 5 ? { score: scores[myIdx], rank: myIdx + 1 } : null;
+
   const w = 640;
-  const h = 360;
+  const h = extraMeEntry ? 404 : 360;
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -702,9 +706,9 @@ async function renderScoreCardPng(
 
   // Left: GIF thumbnail frame (centered vertically, no caption text)
   const thumbX = 28;
-  const thumbY = 48;
   const thumbW = 246;
   const thumbH = 264;
+  const thumbY = Math.round((h - thumbH) / 2);
   ctx.save();
   ctx.beginPath();
   ctx.roundRect(thumbX, thumbY, thumbW, thumbH, 16);
@@ -727,10 +731,14 @@ async function renderScoreCardPng(
   ctx.fillText('LEADERBOARD', rx, 92);
 
   const medals = ['🥇', '🥈', '🥉'];
-  const top = scores.slice(0, 5);
-  top.forEach((s, idx) => {
-    const y = 114 + idx * 42;
-    ctx.fillStyle = idx === 0 ? 'rgba(88, 101, 242, 0.28)' : 'rgba(255, 255, 255, 0.06)';
+  const drawRow = (s: ScoreEntry, idx: number, y: number) => {
+    const isMe = s.userId === currentUser.id;
+    ctx.fillStyle =
+      idx === 0
+        ? 'rgba(88, 101, 242, 0.28)'
+        : isMe
+        ? 'rgba(88, 101, 242, 0.18)'
+        : 'rgba(255, 255, 255, 0.06)';
     ctx.beginPath();
     ctx.roundRect(rx, y, 308, 34, 8);
     ctx.fill();
@@ -745,7 +753,20 @@ async function renderScoreCardPng(
     ctx.textAlign = 'right';
     ctx.fillText(formatTime(s.timeMs), rx + 296, y + 22);
     ctx.textAlign = 'left';
+  };
+
+  top.forEach((s, idx) => {
+    drawRow(s, idx, 114 + idx * 42);
   });
+
+  if (extraMeEntry) {
+    ctx.fillStyle = '#949ba4';
+    ctx.font = '600 14px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('⋯', rx + 154, 333);
+    ctx.textAlign = 'left';
+    drawRow(extraMeEntry.score, extraMeEntry.rank - 1, 344);
+  }
 
   return new Promise((resolve) => c.toBlob((blob) => resolve(blob), 'image/png'));
 }
@@ -873,8 +894,17 @@ function showVictoryPanel(
     const btn = panel.querySelector('#shareCardImgBtn') as HTMLButtonElement;
     btn.disabled = true;
     btn.textContent = 'Generating card...';
+    let latestScores = scores;
+    try {
+      const fresh = await fetchPuzzle(payload.puzzle.id);
+      if (fresh && fresh.scores.length > 0) {
+        latestScores = fresh.scores;
+      }
+    } catch {
+      // Fall back to the scores already loaded in the victory panel
+    }
     const media = activeEngine?.getCurrentMediaSource() ?? null;
-    const blob = await renderScoreCardPng(scores, media, payload.puzzle.pieceCount ?? 24);
+    const blob = await renderScoreCardPng(latestScores, media, payload.puzzle.pieceCount ?? 24);
     btn.disabled = false;
     btn.textContent = '🖼️ Share GIF Thumbnail + Ranking';
     if (!blob) {
