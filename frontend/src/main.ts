@@ -919,7 +919,9 @@ function showVictoryPanel(
           : 'Score card PNG downloaded!'
       );
     } else {
-      showToast('Could not upload score card to Discord.');
+      console.error('Share score card failed:', res.error);
+      const shortErr = res.error ? ` (${res.error.slice(0, 90)})` : '';
+      showToast(`Could not upload score card to Discord.${shortErr}`);
     }
   });
 

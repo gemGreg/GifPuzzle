@@ -447,8 +447,13 @@ async function handleShareCardUpload(request: Request, env: Env): Promise<Respon
     return jsonResponse({ error: 'Score card image exceeds 2 MB limit.' }, 413);
   }
 
+  const buffer = await uploadedBlob.arrayBuffer();
+  const pngFile = new File([buffer], 'gifpuzzle-score.png', {
+    type: uploadedBlob.type || 'image/png',
+  });
+
   const upstreamForm = new FormData();
-  upstreamForm.append('file', file, 'gifpuzzle-score.png');
+  upstreamForm.append('file', pngFile);
 
   const discordRes = await fetch(
     `https://discord.com/api/v10/applications/${encodeURIComponent(
@@ -465,7 +470,10 @@ async function handleShareCardUpload(request: Request, env: Env): Promise<Respon
 
   if (!discordRes.ok) {
     const detail = await discordRes.text();
-    return jsonResponse({ error: 'Discord attachment upload failed.', detail }, 502);
+    return jsonResponse(
+      { error: 'Discord attachment upload failed.', status: discordRes.status, detail },
+      502
+    );
   }
 
   const data = (await discordRes.json()) as { attachment?: { url?: string } };
