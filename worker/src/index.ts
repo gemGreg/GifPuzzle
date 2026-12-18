@@ -1094,9 +1094,6 @@ async function handleSubmitScore(
   if (!puzzle) {
     return jsonResponse({ error: 'Puzzle not found.' }, 404);
   }
-  if (puzzle.createdById !== user.id && !isLocalDevRequest(request)) {
-    return jsonResponse({ error: 'Only the puzzle creator can open this challenge.' }, 403);
-  }
   if (isChallengeEnded(puzzle)) {
     const scores = await fetchScores(env, puzzleId);
     return jsonResponse({ isPersonalBest: false, rank: 0, scores, expired: true });
@@ -1244,9 +1241,6 @@ async function handleCancelPuzzle(
 
   if (!puzzle) {
     return jsonResponse({ error: 'Puzzle not found.' }, 404);
-  }
-  if (puzzle.createdById !== user.id && !isLocalDevRequest(request)) {
-    return jsonResponse({ error: 'Only the puzzle creator can open this challenge.' }, 403);
   }
   if (puzzle.createdById !== user.id) {
     return jsonResponse({ error: 'Only the challenge author can end it.' }, 403);
