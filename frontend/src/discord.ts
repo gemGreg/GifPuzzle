@@ -203,7 +203,12 @@ export async function sharePuzzleToChat(options: {
 
 export async function shareScoreCardImage(
   pngBlob: Blob
-): Promise<{ shared: boolean; method: 'discord' | 'download'; error?: string }> {
+): Promise<{
+  shared: boolean;
+  method: 'discord' | 'download';
+  unsupported?: boolean;
+  error?: string;
+}> {
   if (discordSdk && discordAccessToken) {
     try {
       const form = new FormData();
@@ -232,9 +237,11 @@ export async function shareScoreCardImage(
           : typeof err === 'object' && err !== null
           ? (err as { message?: string }).message || JSON.stringify(err)
           : String(err);
+      const unsupported = /unsupported\s+command/i.test(errorMsg);
       return {
         shared: false,
         method: 'discord',
+        unsupported,
         error: errorMsg || 'Share failed',
       };
     }

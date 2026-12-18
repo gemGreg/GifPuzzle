@@ -13,7 +13,7 @@ import {
   submitScore,
 } from './api';
 import { createDemoAnimator } from './demoGifs';
-import { initDiscord, shareScoreCardImage } from './discord';
+import { initDiscord, sharePuzzleToChat, shareScoreCardImage } from './discord';
 import { ClassicGifJigsaw } from './jigsaw';
 import type {
   ChannelChallengeItem,
@@ -917,6 +917,21 @@ function showVictoryPanel(
         res.method === 'discord'
           ? 'Score card opened in Discord share dialog!'
           : 'Score card PNG downloaded!'
+      );
+    } else if (res.unsupported) {
+      const linkRes = await sharePuzzleToChat({
+        puzzleId: payload.puzzle.id,
+        title: payload.puzzle.title,
+        pieceCount: payload.puzzle.pieceCount,
+        timeFormatted: formatted,
+        scores: latestScores,
+      });
+      showToast(
+        linkRes.shared
+          ? linkRes.method === 'discord'
+            ? 'Ranking & challenge link shared to Discord!'
+            : 'Ranking & challenge link copied to clipboard!'
+          : 'Could not share ranking on this device.'
       );
     } else {
       console.error('Share score card failed:', res.error);
