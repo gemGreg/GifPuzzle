@@ -258,7 +258,7 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
   };
 
   const loadChallenges = async () => {
-    const challenges = await fetchChannelChallenges(currentChannelId);
+    const challenges = await fetchChannelChallenges(currentChannelId, currentUser.id);
     const section = document.getElementById('challengesSection');
     const strip = document.getElementById('challengesStrip');
     if (!section || !strip) return;
@@ -415,16 +415,16 @@ function renderChallengeCard(
   demoUpdaters: Array<(t: number) => void>
 ): HTMLElement {
   const card = document.createElement('div');
-  card.className = 'challenge-card';
+  const hasPlayed = typeof ch.myRank === 'number' && ch.myRank > 0;
+  card.className = hasPlayed ? 'challenge-card is-played' : 'challenge-card';
+
+  const topRow = document.createElement('div');
+  topRow.className = 'challenge-card-top';
 
   const thumb = document.createElement('div');
   thumb.className = 'challenge-thumb';
   thumb.appendChild(createThumbElement(ch.thumbUrl || ch.previewUrl, demoUpdaters, 136, 104));
 
-  const bestText =
-    ch.bestTimeMs !== null && ch.bestUsername
-      ? `🥇 ${formatTime(ch.bestTimeMs)} • ${ch.bestUsername}`
-      : 'Be the first to solve!';
   const pcs = ch.pieceCount === 48 ? 48 : 24;
   const countText = `${pcs} pcs • ${ch.playerCount} ${
     ch.playerCount === 1 ? 'player' : 'players'
@@ -432,13 +432,62 @@ function renderChallengeCard(
 
   const meta = document.createElement('div');
   meta.className = 'challenge-meta';
-  meta.innerHTML = `
-    <div class="challenge-stat">${escapeHtml(bestText)}</div>
-    <div class="challenge-sub">${escapeHtml(countText)}</div>
-  `;
+  if (hasPlayed && ch.myTimeMs !== null && ch.myTimeMs !== undefined) {
+    meta.innerHTML = `
+      <div class="challenge-played-badge">✅ Played • #${ch.myRank} (${formatTime(ch.myTimeMs)})</div>
+      <div class="challenge-sub">${escapeHtml(countText)}</div>
+    `;
+  } else {
+    const bestText =
+      ch.bestTimeMs !== null && ch.bestUsername
+        ? `🥇 ${formatTime(ch.bestTimeMs)} • ${ch.bestUsername}`
+        : 'Be the first to solve!';
+    meta.innerHTML = `
+      <div class="challenge-stat">${escapeHtml(bestText)}</div>
+      <div class="challenge-sub">${escapeHtml(countText)}</div>
+    `;
+  }
 
-  card.appendChild(thumb);
-  card.appendChild(meta);
+  topRow.appendChild(thumb);
+  topRow.appendChild(meta);
+  card.appendChild(topRow);
+
+  // Compact leaderboard preview (top 3 + current player's row if ranked outside top 3)
+  const scores = Array.isArray(ch.topScores) ? ch.topScores : [];
+  if (scores.length > 0) {
+    const medals = ['🥇', '🥈', '🥉'];
+    const lb = document.createElement('div');
+    lb.className = 'challenge-leaderboard';
+    const topThree = scores.slice(0, 3);
+    const parts = topThree.map((s, idx) => {
+      const prefix = medals[idx] ?? `#${idx + 1}`;
+      const isMe = s.userId === currentUser.id;
+      return `
+        <div class="challenge-lb-row ${isMe ? 'me' : ''}">
+          <span class="challenge-lb-name">${prefix} ${escapeHtml(s.username)}</span>
+          <span class="challenge-lb-time">${formatTime(s.timeMs)}</span>
+        </div>
+      `;
+    });
+
+    if (
+      hasPlayed &&
+      ch.myRank! > 3 &&
+      ch.myTimeMs !== null &&
+      ch.myTimeMs !== undefined
+    ) {
+      parts.push('<div class="challenge-lb-sep">⋯</div>');
+      parts.push(`
+        <div class="challenge-lb-row me">
+          <span class="challenge-lb-name">#${ch.myRank} ${escapeHtml(currentUser.username)}</span>
+          <span class="challenge-lb-time">${formatTime(ch.myTimeMs)}</span>
+        </div>
+      `);
+    }
+
+    lb.innerHTML = parts.join('');
+    card.appendChild(lb);
+  }
 
   // Author can end/cancel their own challenge directly from the card
   if (ch.createdById === currentUser.id) {

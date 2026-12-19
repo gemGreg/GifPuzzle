@@ -829,8 +829,14 @@ async function fetchScores(env: Env, puzzleId: string): Promise<StoredScore[]> {
   return results ?? [];
 }
 
-async function handleGetChannelPuzzles(env: Env, channelId: string): Promise<Response> {
+async function handleGetChannelPuzzles(
+  request: Request,
+  env: Env,
+  channelId: string
+): Promise<Response> {
   const now = Date.now();
+  const userId = new URL(request.url).searchParams.get('userId')?.trim() ?? '';
+
   if (!env.DB) {
     const items = [...memoryPuzzles.values()]
       .filter(
@@ -844,11 +850,15 @@ async function handleGetChannelPuzzles(env: Env, channelId: string): Promise<Res
       .slice(0, 8)
       .map((p) => {
         const scores = [...(memoryScores.get(p.id) ?? [])].sort((a, b) => a.timeMs - b.timeMs);
+        const myIdx = userId ? scores.findIndex((s) => s.userId === userId) : -1;
         return {
           ...p,
           playerCount: scores.length,
           bestTimeMs: scores[0]?.timeMs ?? null,
           bestUsername: scores[0]?.username ?? null,
+          topScores: scores.slice(0, 5),
+          myRank: myIdx >= 0 ? myIdx + 1 : null,
+          myTimeMs: myIdx >= 0 ? scores[myIdx].timeMs : null,
         };
       });
     return jsonResponse({ items });
@@ -872,10 +882,7 @@ async function handleGetChannelPuzzles(env: Env, channelId: string): Promise<Res
        p.expires_at AS expiresAt,
        p.created_by_id AS createdById,
        p.created_by_name AS createdByName,
-       p.created_at AS createdAt,
-       (SELECT COUNT(*) FROM scores s WHERE s.puzzle_id = p.id) AS playerCount,
-       (SELECT s.time_ms FROM scores s WHERE s.puzzle_id = p.id ORDER BY s.time_ms ASC LIMIT 1) AS bestTimeMs,
-       (SELECT s.username FROM scores s WHERE s.puzzle_id = p.id ORDER BY s.time_ms ASC LIMIT 1) AS bestUsername
+       p.created_at AS createdAt
      FROM puzzles p
      WHERE p.channel_id = ?
        AND p.is_published = 1
@@ -885,9 +892,51 @@ async function handleGetChannelPuzzles(env: Env, channelId: string): Promise<Res
      LIMIT 8`
   )
     .bind(channelId, now)
-    .all();
+    .all<Record<string, unknown> & { id: string }>();
 
-  return jsonResponse({ items: results ?? [] });
+  const puzzles = results ?? [];
+  const scoresByPuzzle = new Map<string, StoredScore[]>();
+
+  if (puzzles.length > 0) {
+    const placeholders = puzzles.map(() => '?').join(',');
+    const scoreRows = await env.DB.prepare(
+      `SELECT puzzle_id AS puzzleId, user_id AS userId, username, avatar_url AS avatarUrl,
+              time_ms AS timeMs, solved_at AS solvedAt
+       FROM scores
+       WHERE puzzle_id IN (${placeholders})
+       ORDER BY time_ms ASC, solved_at ASC`
+    )
+      .bind(...puzzles.map((p) => p.id))
+      .all<StoredScore & { puzzleId: string }>();
+
+    for (const row of scoreRows.results ?? []) {
+      const list = scoresByPuzzle.get(row.puzzleId) ?? [];
+      list.push({
+        userId: row.userId,
+        username: row.username,
+        avatarUrl: row.avatarUrl,
+        timeMs: row.timeMs,
+        solvedAt: row.solvedAt,
+      });
+      scoresByPuzzle.set(row.puzzleId, list);
+    }
+  }
+
+  const items = puzzles.map((p) => {
+    const scores = scoresByPuzzle.get(p.id) ?? [];
+    const myIdx = userId ? scores.findIndex((s) => s.userId === userId) : -1;
+    return {
+      ...p,
+      playerCount: scores.length,
+      bestTimeMs: scores[0]?.timeMs ?? null,
+      bestUsername: scores[0]?.username ?? null,
+      topScores: scores.slice(0, 5),
+      myRank: myIdx >= 0 ? myIdx + 1 : null,
+      myTimeMs: myIdx >= 0 ? scores[myIdx].timeMs : null,
+    };
+  });
+
+  return jsonResponse({ items });
 }
 
 async function handleGetPuzzle(env: Env, puzzleId: string): Promise<Response> {
@@ -1537,7 +1586,7 @@ export default {
 
       const channelMatch = path.match(/^\/api\/channels\/([a-zA-Z0-9_-]+)\/puzzles$/);
       if (channelMatch && request.method === 'GET') {
-        return await handleGetChannelPuzzles(env, channelMatch[1]);
+        return await handleGetChannelPuzzles(request, env, channelMatch[1]);
       }
 
       const puzzleMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)$/);

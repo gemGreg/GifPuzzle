@@ -38,6 +38,9 @@ export interface ChannelChallengeItem extends PuzzleRecord {
   playerCount: number;
   bestTimeMs: number | null;
   bestUsername: string | null;
+  topScores?: ScoreEntry[];
+  myRank?: number | null;
+  myTimeMs?: number | null;
 }
 
 export interface ScoreEntry {

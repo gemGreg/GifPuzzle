@@ -162,12 +162,14 @@ export async function createPuzzle(
 }
 
 export async function fetchChannelChallenges(
-  channelId: string | null
+  channelId: string | null,
+  userId?: string | null
 ): Promise<ChannelChallengeItem[]> {
   if (!channelId) return [];
   try {
+    const query = userId ? `?userId=${encodeURIComponent(userId)}` : '';
     const res = await fetch(
-      `${getApiBase()}/channels/${encodeURIComponent(channelId)}/puzzles`
+      `${getApiBase()}/channels/${encodeURIComponent(channelId)}/puzzles${query}`
     );
     if (!res.ok) return [];
     const data = (await res.json()) as { items?: ChannelChallengeItem[] };
