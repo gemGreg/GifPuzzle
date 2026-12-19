@@ -6,6 +6,7 @@ export interface Env {
   DISCORD_BOT_TOKEN?: string;
   DISCORD_PUBLIC_KEY?: string;
   KLIPY_APP_KEY?: string;
+  ALLOW_LOCAL_DEV?: string;
 }
 
 interface KlipyFormat {
@@ -164,7 +165,8 @@ async function verifySessionToken(token: string, secret: string): Promise<Sessio
   }
 }
 
-function isLocalDevRequest(request: Request): boolean {
+function isLocalDevRequest(request: Request, env: Env): boolean {
+  if (env.ALLOW_LOCAL_DEV !== '1') return false;
   try {
     const host = new URL(request.url).hostname.toLowerCase();
     return host === 'localhost' || host === '127.0.0.1';
@@ -187,8 +189,8 @@ async function authenticateRequest(
     if (verified) return verified;
   }
 
-  // Allow unsigned guest fallback ONLY on localhost/127.0.0.1 during local dev
-  if (isLocalDevRequest(request) && fallbackBody?.userId) {
+  // Allow unsigned guest fallback ONLY on localhost/127.0.0.1 when ALLOW_LOCAL_DEV=1 is set
+  if (isLocalDevRequest(request, env) && fallbackBody?.userId) {
     return {
       id: fallbackBody.userId.slice(0, 64),
       username: (fallbackBody.username || 'Guest').slice(0, 64),
@@ -200,6 +202,8 @@ async function authenticateRequest(
 }
 
 let dbSchemaReady = false;
+let lastExpiredCleanupMs = 0;
+const botStatusCache = new Map<string, { hasBot: boolean; expiresAt: number }>();
 
 async function ensureDbSchema(db: D1Database): Promise<void> {
   if (dbSchemaReady) return;
@@ -387,7 +391,8 @@ async function handleDiscordToken(request: Request, env: Env): Promise<Response>
 
   if (!tokenRes.ok) {
     const detail = await tokenRes.text();
-    return jsonResponse({ error: 'Failed to exchange Discord token.', detail }, 502);
+    console.error('Discord token exchange failed:', tokenRes.status, detail);
+    return jsonResponse({ error: 'Failed to exchange Discord token.' }, 502);
   }
 
   const tokenData = (await tokenRes.json()) as { access_token?: string };
@@ -472,8 +477,9 @@ async function handleShareCardUpload(request: Request, env: Env): Promise<Respon
 
   if (!discordRes.ok) {
     const detail = await discordRes.text();
+    console.error('Discord attachment upload failed:', discordRes.status, detail);
     return jsonResponse(
-      { error: 'Discord attachment upload failed.', status: discordRes.status, detail },
+      { error: 'Discord attachment upload failed.', status: discordRes.status },
       502
     );
   }
@@ -485,82 +491,6 @@ async function handleShareCardUpload(request: Request, env: Env): Promise<Respon
   }
 
   return jsonResponse({ mediaUrl });
-}
-
-async function handlePostPuzzleShareCard(
-  request: Request,
-  env: Env,
-  puzzleId: string
-): Promise<Response> {
-  const user = await authenticateRequest(request, env, { userId: 'local' });
-  if (!user) {
-    return jsonResponse({ postedByBot: false, error: 'Unauthorized.' }, 401);
-  }
-
-  const botToken = env.DISCORD_BOT_TOKEN?.trim();
-  if (!botToken) {
-    return jsonResponse({ postedByBot: false });
-  }
-
-  const formData = await request.formData();
-  const file = formData.get('file');
-  if (!file || typeof file === 'string') {
-    return jsonResponse({ postedByBot: false, error: 'Missing PNG file.' }, 400);
-  }
-  const uploadedBlob = file as unknown as Blob;
-  if (uploadedBlob.size > 2 * 1024 * 1024) {
-    return jsonResponse({ postedByBot: false, error: 'Score card image exceeds 2 MB limit.' }, 413);
-  }
-
-  let channelId = (formData.get('channelId')?.toString() ?? '').trim();
-  if (!channelId) {
-    if (env.DB) {
-      await ensureDbSchema(env.DB);
-      const row = (await env.DB.prepare('SELECT channel_id AS channelId FROM puzzles WHERE id = ?')
-        .bind(puzzleId)
-        .first()) as { channelId?: string | null } | null;
-      channelId = row?.channelId?.trim() ?? '';
-    } else {
-      channelId = memoryPuzzles.get(puzzleId)?.channelId?.trim() ?? '';
-    }
-  }
-
-  if (!channelId || !/^\d{15,22}$/.test(channelId)) {
-    return jsonResponse({ postedByBot: false });
-  }
-
-  const buffer = await uploadedBlob.arrayBuffer();
-  const pngFile = new File([buffer], 'gifpuzzle-score.png', {
-    type: uploadedBlob.type || 'image/png',
-  });
-
-  const payloadForm = new FormData();
-  payloadForm.append('files[0]', pngFile);
-  payloadForm.append(
-    'payload_json',
-    JSON.stringify({
-      attachments: [{ id: 0, filename: 'gifpuzzle-score.png' }],
-    })
-  );
-
-  try {
-    const discordRes = await fetch(
-      `https://discord.com/api/v10/channels/${channelId}/messages`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bot ${botToken}`,
-        },
-        body: payloadForm,
-      }
-    );
-    if (!discordRes.ok) {
-      return jsonResponse({ postedByBot: false, status: discordRes.status });
-    }
-    return jsonResponse({ postedByBot: true });
-  } catch {
-    return jsonResponse({ postedByBot: false });
-  }
 }
 
 async function handleKlipyGifs(
@@ -603,7 +533,8 @@ async function handleKlipyGifs(
 
   if (!res.ok) {
     const detail = await res.text();
-    return jsonResponse({ error: 'Klipy API request failed.', status: res.status, detail }, 502);
+    console.error('Klipy API request failed:', res.status, detail);
+    return jsonResponse({ error: 'Klipy API request failed.', status: res.status }, 502);
   }
 
   const payload = (await res.json()) as {
@@ -883,30 +814,33 @@ async function handleGetChannelPuzzles(
   }
 
   await ensureDbSchema(env.DB);
-  // Automatically delete manually closed puzzles and any puzzles older than 48h (24h active + 24h ended)
-  await env.DB.batch([
-    env.DB.prepare(
-      `DELETE FROM scores
-       WHERE puzzle_id IN (
-         SELECT id FROM puzzles
+  // Throttle automatic cleanup of closed/48h+ puzzles to at most once every 5 min per isolate
+  if (now - lastExpiredCleanupMs > 5 * 60 * 1000) {
+    lastExpiredCleanupMs = now;
+    await env.DB.batch([
+      env.DB.prepare(
+        `DELETE FROM scores
+         WHERE puzzle_id IN (
+           SELECT id FROM puzzles
+           WHERE COALESCE(is_closed, 0) = 1
+              OR COALESCE(expires_at, created_at + ?) <= ?
+         )`
+      ).bind(CHALLENGE_DURATION_MS, endedCutoff),
+      env.DB.prepare(
+        `DELETE FROM puzzle_starts
+         WHERE puzzle_id IN (
+           SELECT id FROM puzzles
+           WHERE COALESCE(is_closed, 0) = 1
+              OR COALESCE(expires_at, created_at + ?) <= ?
+         )`
+      ).bind(CHALLENGE_DURATION_MS, endedCutoff),
+      env.DB.prepare(
+        `DELETE FROM puzzles
          WHERE COALESCE(is_closed, 0) = 1
-            OR COALESCE(expires_at, created_at + ?) <= ?
-       )`
-    ).bind(CHALLENGE_DURATION_MS, endedCutoff),
-    env.DB.prepare(
-      `DELETE FROM puzzle_starts
-       WHERE puzzle_id IN (
-         SELECT id FROM puzzles
-         WHERE COALESCE(is_closed, 0) = 1
-            OR COALESCE(expires_at, created_at + ?) <= ?
-       )`
-    ).bind(CHALLENGE_DURATION_MS, endedCutoff),
-    env.DB.prepare(
-      `DELETE FROM puzzles
-       WHERE COALESCE(is_closed, 0) = 1
-          OR COALESCE(expires_at, created_at + ?) <= ?`
-    ).bind(CHALLENGE_DURATION_MS, endedCutoff),
-  ]);
+            OR COALESCE(expires_at, created_at + ?) <= ?`
+      ).bind(CHALLENGE_DURATION_MS, endedCutoff),
+    ]);
+  }
 
   const selectCols = `
        p.id,
@@ -1011,12 +945,22 @@ async function handleGetChannelBotStatus(env: Env, channelId: string): Promise<R
   if (!botToken || !safeChannelId || !/^\d{15,22}$/.test(safeChannelId)) {
     return jsonResponse({ hasBot: false });
   }
+  const now = Date.now();
+  const cached = botStatusCache.get(safeChannelId);
+  if (cached && cached.expiresAt > now) {
+    return jsonResponse({ hasBot: cached.hasBot });
+  }
   try {
     const res = await fetch(`https://discord.com/api/v10/channels/${safeChannelId}`, {
       method: 'GET',
       headers: { Authorization: `Bot ${botToken}` },
     });
-    return jsonResponse({ hasBot: res.ok });
+    const hasBot = res.ok;
+    if (botStatusCache.size >= 500) {
+      botStatusCache.clear();
+    }
+    botStatusCache.set(safeChannelId, { hasBot, expiresAt: now + 60 * 1000 });
+    return jsonResponse({ hasBot });
   } catch {
     return jsonResponse({ hasBot: false });
   }
@@ -1371,7 +1315,7 @@ async function handlePublishPuzzle(
   if (!env.DB) {
     const puzzle = memoryPuzzles.get(puzzleId);
     if (!puzzle) return jsonResponse({ error: 'Puzzle not found.' }, 404);
-    if (puzzle.createdById !== user.id && !isLocalDevRequest(request)) {
+    if (puzzle.createdById !== user.id && !isLocalDevRequest(request, env)) {
       return jsonResponse({ error: 'Only the puzzle creator can open this challenge.' }, 403);
     }
     if (!puzzle.isPublished && puzzle.channelId) {
@@ -1431,7 +1375,7 @@ async function handlePublishPuzzle(
   if (!puzzle) {
     return jsonResponse({ error: 'Puzzle not found.' }, 404);
   }
-  if (puzzle.createdById !== user.id && !isLocalDevRequest(request)) {
+  if (puzzle.createdById !== user.id && !isLocalDevRequest(request, env)) {
     return jsonResponse({ error: 'Only the puzzle creator can open this challenge.' }, 403);
   }
 
@@ -1773,11 +1717,6 @@ export default {
       const scoreMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/scores$/);
       if (scoreMatch && request.method === 'POST') {
         return await handleSubmitScore(request, env, scoreMatch[1]);
-      }
-
-      const shareCardMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/share-card$/);
-      if (shareCardMatch && request.method === 'POST') {
-        return await handlePostPuzzleShareCard(request, env, shareCardMatch[1]);
       }
 
       return jsonResponse({ error: 'Not found.' }, 404);
