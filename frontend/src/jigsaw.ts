@@ -25,6 +25,32 @@ interface JigsawPiece {
   flashUntil: number;
 }
 
+interface DecodedImageFrame {
+  canvas: HTMLCanvasElement;
+  durationMs: number;
+}
+
+interface ImageDecoderLike {
+  tracks: {
+    ready: Promise<void>;
+    selectedTrack: { frameCount: number } | null;
+  };
+  decode(options: { frameIndex: number }): Promise<{
+    image: CanvasImageSource & {
+      duration?: number | null;
+      displayWidth?: number;
+      displayHeight?: number;
+      close(): void;
+    };
+  }>;
+  close(): void;
+}
+
+interface ImageDecoderCtorLike {
+  new (init: { data: BufferSource; type: string }): ImageDecoderLike;
+  isTypeSupported(type: string): Promise<boolean>;
+}
+
 export interface JigsawCallbacks {
   onProgress: (connectedPieces: number, totalPieces: number, groupCount: number) => void;
   onSolved: (elapsedMs: number) => void;
@@ -33,6 +59,7 @@ export interface JigsawCallbacks {
   onError?: (message: string) => void;
   startSolved?: boolean;
   waitForStart?: boolean;
+  animatedImageSrc?: string | null;
 }
 
 /**
@@ -62,13 +89,29 @@ export class ClassicGifJigsaw {
   private guideY = 0;
 
   private pieces: JigsawPiece[] = [];
+  private sortedPieces: JigsawPiece[] = [];
+  private sortDirty = true;
   private nextZ = 1;
   private showGhost = false;
   private soundEnabled = true;
 
   private video: HTMLVideoElement | null = null;
+  private animatedFrames: DecodedImageFrame[] = [];
+  private animatedTotalMs = 0;
+  private animatedStartMs = 0;
+  private frameCanvas: HTMLCanvasElement;
+  private frameCtx: CanvasRenderingContext2D | null;
+  private lastFrameSource: CanvasImageSource | null = null;
+  private lastFrameW = 0;
+  private lastFrameH = 0;
+
   private demoAnimator: DemoAnimator | null = null;
   private audioCtx: AudioContext | null = null;
+  private isLightTheme = false;
+  private colorSchemeMedia: MediaQueryList | null = null;
+  private onColorSchemeChange = (e: MediaQueryListEvent): void => {
+    this.isLightTheme = e.matches;
+  };
 
   private dragGroupId: number | null = null;
   private dragPointerId: number | null = null;
@@ -98,6 +141,15 @@ export class ClassicGifJigsaw {
     this.puzzle = puzzle;
     this.mediaSrc = mediaSrc;
     this.callbacks = callbacks;
+
+    this.frameCanvas = document.createElement('canvas');
+    this.frameCtx = this.frameCanvas.getContext('2d');
+
+    if (typeof window !== 'undefined' && window.matchMedia) {
+      this.colorSchemeMedia = window.matchMedia('(prefers-color-scheme: light)');
+      this.isLightTheme = this.colorSchemeMedia.matches;
+      this.colorSchemeMedia.addEventListener?.('change', this.onColorSchemeChange);
+    }
 
     // 24 pieces (6x4 / 4x6) or 48 pieces (8x6 / 6x8)
     const is48 = puzzle.pieceCount === 48;
@@ -216,6 +268,7 @@ export class ClassicGifJigsaw {
       piece.offsetY = targetTop - piece.bbox.y;
       piece.zOrder = ++this.nextZ;
     });
+    this.sortDirty = true;
   }
 
   public destroy(): void {
@@ -223,12 +276,22 @@ export class ClassicGifJigsaw {
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();
     this.unbindPointerEvents();
+    this.colorSchemeMedia?.removeEventListener?.('change', this.onColorSchemeChange);
     if (this.video) {
       this.video.pause();
       this.video.src = '';
       this.video.load();
       this.video = null;
     }
+    for (const f of this.animatedFrames) {
+      f.canvas.width = 0;
+      f.canvas.height = 0;
+    }
+    this.animatedFrames = [];
+    this.animatedTotalMs = 0;
+    this.frameCanvas.width = 0;
+    this.frameCanvas.height = 0;
+    this.lastFrameSource = null;
     if (this.audioCtx) {
       void this.audioCtx.close();
       this.audioCtx = null;
@@ -248,6 +311,143 @@ export class ClassicGifJigsaw {
       return;
     }
 
+    const animSrc = this.callbacks.animatedImageSrc;
+    const ImageDecoderCtor = (
+      window as unknown as { ImageDecoder?: ImageDecoderCtorLike }
+    ).ImageDecoder;
+    if (animSrc && ImageDecoderCtor) {
+      void this.tryLoadAnimatedImage(animSrc, ImageDecoderCtor);
+      return;
+    }
+
+    this.initVideoMedia();
+  }
+
+  private getAnimatedMime(url: string): 'image/gif' | 'image/webp' | null {
+    try {
+      const parsed = new URL(url, window.location.origin);
+      const rawTarget = parsed.searchParams.get('url') || parsed.pathname;
+      const clean = rawTarget.split('?')[0].toLowerCase();
+      if (clean.endsWith('.gif')) return 'image/gif';
+      if (clean.endsWith('.webp')) return 'image/webp';
+    } catch {
+      const clean = url.split('?')[0].toLowerCase();
+      if (clean.endsWith('.gif')) return 'image/gif';
+      if (clean.endsWith('.webp')) return 'image/webp';
+    }
+    return null;
+  }
+
+  private async tryLoadAnimatedImage(
+    url: string,
+    ImageDecoderCtor: ImageDecoderCtorLike
+  ): Promise<void> {
+    const mime = this.getAnimatedMime(url);
+    if (!mime) {
+      this.initVideoMedia();
+      return;
+    }
+
+    let decoder: ImageDecoderLike | null = null;
+    try {
+      const supported = await ImageDecoderCtor.isTypeSupported(mime);
+      if (!supported || this.destroyed) {
+        if (!this.destroyed) this.initVideoMedia();
+        return;
+      }
+
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.arrayBuffer();
+      if (this.destroyed) return;
+
+      decoder = new ImageDecoderCtor({ data, type: mime });
+      await decoder.tracks.ready;
+      const track = decoder.tracks.selectedTrack;
+      const frameCount = Math.max(0, track?.frameCount ?? 0);
+      if (frameCount < 2) {
+        decoder.close();
+        decoder = null;
+        if (!this.destroyed) this.initVideoMedia();
+        return;
+      }
+
+      const maxFrames = 60;
+      const step = Math.ceil(frameCount / maxFrames);
+      const maxDim = 420;
+      const frames: DecodedImageFrame[] = [];
+      let totalMs = 0;
+
+      for (let i = 0; i < frameCount; i += step) {
+        if (this.destroyed) {
+          decoder.close();
+          for (const f of frames) {
+            f.canvas.width = 0;
+            f.canvas.height = 0;
+          }
+          return;
+        }
+        const decoded = await decoder.decode({ frameIndex: i });
+        const img = decoded.image;
+        const srcW = Math.max(1, img.displayWidth || this.puzzle.width || 420);
+        const srcH = Math.max(1, img.displayHeight || this.puzzle.height || 315);
+        const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+        const w = Math.max(1, Math.round(srcW * scale));
+        const h = Math.max(1, Math.round(srcH * scale));
+
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const cctx = c.getContext('2d');
+        cctx?.drawImage(img, 0, 0, w, h);
+
+        const rawDurationUs = typeof img.duration === 'number' && img.duration > 0 ? img.duration : 100_000;
+        const durationMs = Math.max(20, Math.round(rawDurationUs / 1000)) * step;
+        img.close();
+
+        frames.push({ canvas: c, durationMs });
+        totalMs += durationMs;
+      }
+
+      decoder.close();
+      decoder = null;
+
+      if (this.destroyed) {
+        for (const f of frames) {
+          f.canvas.width = 0;
+          f.canvas.height = 0;
+        }
+        return;
+      }
+
+      if (frames.length < 2 || totalMs <= 0) {
+        for (const f of frames) {
+          f.canvas.width = 0;
+          f.canvas.height = 0;
+        }
+        this.initVideoMedia();
+        return;
+      }
+
+      this.animatedFrames = frames;
+      this.animatedTotalMs = totalMs;
+      this.animatedStartMs = performance.now();
+      this.setupBoard(true);
+      this.startLoop();
+      this.callbacks.onReady?.();
+    } catch {
+      try {
+        decoder?.close();
+      } catch {
+        // Ignore close error
+      }
+      if (!this.destroyed) {
+        this.initVideoMedia();
+      }
+    }
+  }
+
+  private initVideoMedia(): void {
     const video = document.createElement('video');
     video.crossOrigin = 'anonymous';
     video.loop = true;
@@ -435,6 +635,7 @@ export class ClassicGifJigsaw {
     }));
 
     this.nextZ = this.pieces.length + 1;
+    this.sortDirty = true;
 
     if (this.callbacks.startSolved) {
       this.solved = true;
@@ -482,6 +683,7 @@ export class ClassicGifJigsaw {
       p.zOrder = k + 1;
     }
     this.nextZ = indices.length + 1;
+    this.sortDirty = true;
   }
 
   private onTouchPrevent = (e: TouchEvent): void => {
@@ -560,9 +762,13 @@ export class ClassicGifJigsaw {
     }
 
     const { x, y } = this.getCanvasPoint(e);
-    const sortedTopFirst = [...this.pieces].sort((a, b) => b.zOrder - a.zOrder);
+    if (this.sortDirty || this.sortedPieces.length !== this.pieces.length) {
+      this.sortedPieces = [...this.pieces].sort((a, b) => a.zOrder - b.zOrder);
+      this.sortDirty = false;
+    }
 
-    for (const piece of sortedTopFirst) {
+    for (let i = this.sortedPieces.length - 1; i >= 0; i--) {
+      const piece = this.sortedPieces[i];
       const localX = x - piece.offsetX;
       const localY = y - piece.offsetY;
 
@@ -588,6 +794,7 @@ export class ClassicGifJigsaw {
             p.zOrder = newZ;
           }
         }
+        this.sortDirty = true;
 
         try {
           this.canvas.setPointerCapture(e.pointerId);
@@ -805,6 +1012,16 @@ export class ClassicGifJigsaw {
   }
 
   private getMediaSource(): CanvasImageSource | null {
+    if (this.animatedFrames.length > 0 && this.animatedTotalMs > 0) {
+      let elapsed = (performance.now() - this.animatedStartMs) % this.animatedTotalMs;
+      for (const frame of this.animatedFrames) {
+        if (elapsed < frame.durationMs) {
+          return frame.canvas;
+        }
+        elapsed -= frame.durationMs;
+      }
+      return this.animatedFrames[0].canvas;
+    }
     if (this.demoAnimator) {
       this.demoAnimator.update(performance.now() / 1000);
       return this.demoAnimator.canvas;
@@ -819,9 +1036,7 @@ export class ClassicGifJigsaw {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.boardW, this.boardH);
 
-    const isLight =
-      window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
-    ctx.fillStyle = isLight ? '#f2f3f5' : '#1e1f22';
+    ctx.fillStyle = this.isLightTheme ? '#f2f3f5' : '#1e1f22';
     ctx.fillRect(0, 0, this.boardW, this.boardH);
 
     const media = this.getMediaSource();
@@ -853,31 +1068,57 @@ export class ClassicGifJigsaw {
       return;
     }
 
-    const drawOrder = [...this.pieces].sort((a, b) => a.zOrder - b.zOrder);
+    // Scale current animated frame ONCE into a shared offscreen buffer (avoids 24-48x full-frame scaling per RAF)
+    let pieceMedia: CanvasImageSource | null = media;
+    if (media && this.frameCtx && this.puzzleW > 0 && this.puzzleH > 0) {
+      const targetW = Math.max(1, Math.round(this.puzzleW));
+      const targetH = Math.max(1, Math.round(this.puzzleH));
+      const resized = this.lastFrameW !== targetW || this.lastFrameH !== targetH;
+      if (resized) {
+        this.frameCanvas.width = targetW;
+        this.frameCanvas.height = targetH;
+        this.lastFrameW = targetW;
+        this.lastFrameH = targetH;
+      }
+      const isStaticFrameCanvas = this.animatedFrames.length > 0;
+      if (resized || !isStaticFrameCanvas || this.lastFrameSource !== media) {
+        this.frameCtx.clearRect(0, 0, targetW, targetH);
+        this.frameCtx.drawImage(media, 0, 0, targetW, targetH);
+        this.lastFrameSource = media;
+      }
+      pieceMedia = this.frameCanvas;
+    }
 
-    for (const piece of drawOrder) {
+    if (this.sortDirty || this.sortedPieces.length !== this.pieces.length) {
+      this.sortedPieces = [...this.pieces].sort((a, b) => a.zOrder - b.zOrder);
+      this.sortDirty = false;
+    }
+
+    for (const piece of this.sortedPieces) {
       ctx.save();
       ctx.translate(piece.offsetX, piece.offsetY);
 
       const isDragged = piece.groupId === this.dragGroupId;
-      ctx.shadowColor = isDragged ? 'rgba(0, 0, 0, 0.55)' : 'rgba(0, 0, 0, 0.35)';
-      ctx.shadowBlur = isDragged ? 16 : 6;
-      ctx.shadowOffsetY = isDragged ? 6 : 2;
+
+      // Fast blur-free drop shadow (much smoother than per-piece shadowBlur on mobile GPUs)
+      ctx.save();
+      ctx.translate(isDragged ? 3 : 1, isDragged ? 6 : 2);
+      ctx.fillStyle = isDragged ? 'rgba(0, 0, 0, 0.36)' : 'rgba(0, 0, 0, 0.24)';
+      ctx.fill(piece.path);
+      ctx.restore();
 
       ctx.fillStyle = '#2b2d31';
       ctx.fill(piece.path);
 
-      // Clip to the organic piece path and draw the live animated frame
+      // Clip to the organic piece path and blit the shared scaled frame
       ctx.save();
-      ctx.shadowColor = 'transparent';
       ctx.clip(piece.path);
-      if (media) {
-        ctx.drawImage(media, 0, 0, this.puzzleW, this.puzzleH);
+      if (pieceMedia) {
+        ctx.drawImage(pieceMedia, 0, 0, this.puzzleW, this.puzzleH);
       }
       ctx.restore();
 
       // Subtle bevel highlight & outer edge stroke
-      ctx.shadowColor = 'transparent';
       if (now < piece.flashUntil) {
         ctx.strokeStyle = '#57f287';
         ctx.lineWidth = 2.5;

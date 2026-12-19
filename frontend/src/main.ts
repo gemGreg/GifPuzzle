@@ -419,7 +419,7 @@ function renderChallengeCard(
 
   const thumb = document.createElement('div');
   thumb.className = 'challenge-thumb';
-  thumb.appendChild(createThumbElement(ch.previewUrl, demoUpdaters, 136, 104));
+  thumb.appendChild(createThumbElement(ch.thumbUrl || ch.previewUrl, demoUpdaters, 136, 104));
 
   const bestText =
     ch.bestTimeMs !== null && ch.bestUsername
@@ -639,7 +639,15 @@ function renderGameScreen(
     showStep();
   };
 
+  const rawAnimUrl = [puzzle.thumbUrl, puzzle.previewUrl, puzzle.mediaUrl].find((u) => {
+    if (!u || u.startsWith('demo://')) return false;
+    const clean = u.split('?')[0].toLowerCase();
+    return clean.endsWith('.gif') || clean.endsWith('.webp');
+  });
+  const animatedImageSrc = rawAnimUrl ? getPlayableMediaUrl(rawAnimUrl) : null;
+
   activeEngine = new ClassicGifJigsaw(canvas, puzzle, mediaSrc, {
+    animatedImageSrc,
     startSolved: alreadySolved,
     waitForStart: !alreadySolved,
     onReady: () => {

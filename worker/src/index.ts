@@ -862,6 +862,7 @@ async function handleGetChannelPuzzles(env: Env, channelId: string): Promise<Res
        p.title,
        p.media_url AS mediaUrl,
        p.preview_url AS previewUrl,
+       COALESCE(p.thumb_url, p.preview_url) AS thumbUrl,
        p.width,
        p.height,
        COALESCE(p.piece_count, 24) AS pieceCount,
