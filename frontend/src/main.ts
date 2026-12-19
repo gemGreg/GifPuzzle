@@ -1123,6 +1123,7 @@ function showVictoryPanel(
       pieceCount: payload.puzzle.pieceCount,
       timeFormatted: formatted,
       scores: latestScores,
+      gifUrl: payload.puzzle.thumbUrl || payload.puzzle.previewUrl,
       currentUserId: currentUser.id,
     });
     btn.disabled = false;
