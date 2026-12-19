@@ -9,13 +9,12 @@ import {
   fetchTrendingGifs,
   getPlayableMediaUrl,
   markPuzzleStarted,
-  postPuzzleShareCard,
   publishPuzzle,
   searchKlipyGifs,
   submitScore,
 } from './api';
 import { createDemoAnimator } from './demoGifs';
-import { initDiscord, sharePuzzleToChat } from './discord';
+import { initDiscord, sharePuzzleToChat, shareScoreCardImage } from './discord';
 import { ClassicGifJigsaw } from './jigsaw';
 import type {
   ChannelChallengeItem,
@@ -823,84 +822,124 @@ async function renderScoreCardPng(
   const myIdx = scores.findIndex((s) => s.userId === currentUser.id);
   const extraMeEntry = myIdx >= 5 ? { score: scores[myIdx], rank: myIdx + 1 } : null;
 
-  const w = 640;
-  const h = extraMeEntry ? 404 : 360;
+  const w = 432;
+  const rowStartY = 44;
+  const rowH = 22;
+  const rowStep = 25;
+  const rowsBottom = rowStartY + Math.max(top.length, 1) * rowStep;
+  const extraH = extraMeEntry ? 34 : 0;
+  const footerY = rowsBottom + extraH + 14;
+  const h = Math.max(124, footerY + 14);
+
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   const ctx = c.getContext('2d');
   if (!ctx) return null;
 
-  // Discord dark gradient card
-  const bg = ctx.createLinearGradient(0, 0, w, h);
-  bg.addColorStop(0, '#1e1f22');
-  bg.addColorStop(1, '#262340');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  // Left: GIF thumbnail frame (centered vertically, no caption text)
-  const thumbX = 28;
-  const thumbW = 246;
-  const thumbH = 264;
-  const thumbY = Math.round((h - thumbH) / 2);
+  // Compact Discord embed-style card
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(thumbX, thumbY, thumbW, thumbH, 16);
+  ctx.roundRect(0, 0, w, h, 8);
   ctx.clip();
-  ctx.fillStyle = '#111214';
-  ctx.fillRect(thumbX, thumbY, thumbW, thumbH);
+
+  ctx.fillStyle = '#2b2d31';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle blurple accent bar on the left (matches bot embed)
+  ctx.fillStyle = '#5865f2';
+  ctx.fillRect(0, 0, 4, h);
+
+  // Right: compact square thumbnail (cover-cropped, like Discord embed.thumbnail)
+  const thumbSize = 92;
+  const thumbX = w - 16 - thumbSize;
+  const thumbY = 16;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(thumbX, thumbY, thumbSize, thumbSize, 8);
+  ctx.clip();
+  ctx.fillStyle = '#1e1f22';
+  ctx.fillRect(thumbX, thumbY, thumbSize, thumbSize);
   if (media) {
-    ctx.drawImage(media, thumbX, thumbY, thumbW, thumbH);
+    const srcW =
+      (media as HTMLVideoElement).videoWidth ||
+      (media as HTMLCanvasElement).width ||
+      thumbSize;
+    const srcH =
+      (media as HTMLVideoElement).videoHeight ||
+      (media as HTMLCanvasElement).height ||
+      thumbSize;
+    const srcAspect = srcW / Math.max(1, srcH);
+    let sx = 0;
+    let sy = 0;
+    let sw = srcW;
+    let sh = srcH;
+    if (srcAspect > 1) {
+      sw = srcH;
+      sx = (srcW - sw) / 2;
+    } else if (srcAspect < 1) {
+      sh = srcW;
+      sy = (srcH - sh) / 2;
+    }
+    ctx.drawImage(media, sx, sy, sw, sh, thumbX, thumbY, thumbSize, thumbSize);
   }
   ctx.restore();
 
-  // Right: Title & Live Ranking
-  const rx = 304;
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '800 24px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText(`🧩 GIF Puzzle (${pieceCount === 48 ? 48 : 24} pcs)`, rx, 62);
-
-  ctx.fillStyle = '#aeb7ff';
-  ctx.font = '600 14px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText('LEADERBOARD', rx, 92);
+  // Left: Title & compact leaderboard
+  const lx = 18;
+  const listW = thumbX - lx - 14;
+  ctx.fillStyle = '#f2f3f5';
+  ctx.font = '700 15px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText(`🧩 GIF Puzzle (${pieceCount === 48 ? 48 : 24} pcs)`, lx, 29);
 
   const medals = ['🥇', '🥈', '🥉'];
   const drawRow = (s: ScoreEntry, idx: number, y: number) => {
     const isMe = s.userId === currentUser.id;
     ctx.fillStyle =
       idx === 0
-        ? 'rgba(88, 101, 242, 0.28)'
+        ? 'rgba(88, 101, 242, 0.24)'
         : isMe
-        ? 'rgba(88, 101, 242, 0.18)'
-        : 'rgba(255, 255, 255, 0.06)';
+        ? 'rgba(88, 101, 242, 0.14)'
+        : 'rgba(255, 255, 255, 0.04)';
     ctx.beginPath();
-    ctx.roundRect(rx, y, 308, 34, 8);
+    ctx.roundRect(lx, y, listW, rowH, 5);
     ctx.fill();
 
     ctx.fillStyle = '#f2f3f5';
-    ctx.font = '600 15px "Segoe UI", system-ui, sans-serif';
-    const label = `${medals[idx] ?? `#${idx + 1}`} ${s.username.slice(0, 16)}`;
-    ctx.fillText(label, rx + 12, y + 22);
+    ctx.font = '600 12px "Segoe UI", system-ui, sans-serif';
+    const label = `${medals[idx] ?? `#${idx + 1}`} ${s.username.slice(0, 18)}`;
+    ctx.fillText(label, lx + 8, y + 15);
 
     ctx.fillStyle = '#57f287';
-    ctx.font = '700 15px "Segoe UI", system-ui, sans-serif';
+    ctx.font = '700 12px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(formatTime(s.timeMs), rx + 296, y + 22);
+    ctx.fillText(formatTime(s.timeMs), lx + listW - 8, y + 15);
     ctx.textAlign = 'left';
   };
 
   top.forEach((s, idx) => {
-    drawRow(s, idx, 114 + idx * 42);
+    drawRow(s, idx, rowStartY + idx * rowStep);
   });
 
   if (extraMeEntry) {
     ctx.fillStyle = '#949ba4';
-    ctx.font = '600 14px "Segoe UI", system-ui, sans-serif';
+    ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('⋯', rx + 154, 333);
+    ctx.fillText('⋯', lx + listW / 2, rowsBottom + 8);
     ctx.textAlign = 'left';
-    drawRow(extraMeEntry.score, extraMeEntry.rank - 1, 344);
+    drawRow(extraMeEntry.score, extraMeEntry.rank - 1, rowsBottom + 12);
   }
+
+  // Subtle footer matching Discord bot embed
+  ctx.fillStyle = '#949ba4';
+  ctx.font = '500 10px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText(
+    `${scores.length} ${scores.length === 1 ? 'player' : 'players'} solved`,
+    lx,
+    footerY
+  );
+
+  ctx.restore();
 
   return new Promise((resolve) => c.toBlob((blob) => resolve(blob), 'image/png'));
 }
@@ -1107,16 +1146,28 @@ function showVictoryPanel(
     const media = activeEngine?.getCurrentMediaSource() ?? null;
     const blob = await renderScoreCardPng(latestScores, media, payload.puzzle.pieceCount ?? 24);
     if (blob) {
-      const botRes = await postPuzzleShareCard(payload.puzzle.id, blob, currentChannelId);
-      if (botRes.postedByBot) {
+      const res = await shareScoreCardImage(blob);
+      if (res.shared) {
         btn.disabled = false;
         btn.textContent = '🖼️ Share GIF Thumbnail + Ranking';
-        showToast('Score card posted to Discord chat!');
+        showToast(
+          res.method === 'discord'
+            ? 'Score card opened in Discord share dialog!'
+            : 'Score card PNG downloaded!'
+        );
+        return;
+      }
+      if (!res.unsupported) {
+        btn.disabled = false;
+        btn.textContent = '🖼️ Share GIF Thumbnail + Ranking';
+        console.error('Share score card failed:', res.error);
+        const shortErr = res.error ? ` (${res.error.slice(0, 90)})` : '';
+        showToast(`Could not share score card.${shortErr}`);
         return;
       }
     }
 
-    // No bot in channel: identical shareLink flow on both PC and mobile
+    // Mobile fallback (OPEN_SHARE_MOMENT_DIALOG is unsupported on Discord mobile)
     const linkRes = await sharePuzzleToChat({
       puzzleId: payload.puzzle.id,
       title: payload.puzzle.title,
