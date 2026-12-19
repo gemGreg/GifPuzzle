@@ -520,7 +520,7 @@ function renderGameScreen(
   const initialProgressLabel = alreadySolved ? `${totalPcs} / ${totalPcs}` : `1 / ${totalPcs}`;
 
   appEl.innerHTML = `
-    <div class="screen">
+    <div class="screen screen-game">
       <header class="topbar">
         <div class="topbar-left">
           <button class="btn" id="backBtn">← New GIF Challenge</button>
@@ -837,9 +837,14 @@ function showVictoryPanel(
       : '<button class="btn btn-primary" id="victoryShareBtn" style="flex:1 1 100%;">🏆 Open Challenge in Chat</button>';
 
   const cardBtnClass = isJoinedChallenge || isExpired ? 'btn btn-primary' : 'btn';
+  const mySavedScore = scores.find((s) => s.userId === currentUser.id) ?? null;
+  const keptBestPrefix =
+    !isPersonalBest && mySavedScore && mySavedScore.timeMs < elapsedMs
+      ? `Best: ${formatTime(mySavedScore.timeMs)} • `
+      : '';
   const subStatus = isExpired
     ? 'Challenge already ended — played for fun!'
-    : `${isPersonalBest ? 'New Personal Best • ' : ''}Rank #${rank || 1} of ${
+    : `${isPersonalBest ? 'New Personal Best • ' : keptBestPrefix}Rank #${rank || 1} of ${
         scores.length || 1
       }`;
 

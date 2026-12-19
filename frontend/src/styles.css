@@ -437,6 +437,39 @@ input {
 }
 
 @media (max-width: 768px) {
+  .screen-game .topbar {
+    order: 2;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    padding: 8px 10px max(10px, env(safe-area-inset-bottom));
+    border-bottom: none;
+    border-top: 1px solid var(--border);
+  }
+
+  .screen-game .topbar-left,
+  .screen-game .topbar-center,
+  .screen-game .topbar-right {
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .screen-game .board-shell {
+    order: 1;
+    min-height: 0;
+  }
+
+  .screen-game .stat-pill {
+    padding: 4px 9px;
+    font-size: 12px;
+  }
+
+  .screen-game .topbar .btn {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
   .board-stage {
     width: 100%;
     max-width: none;

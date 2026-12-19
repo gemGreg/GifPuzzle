@@ -1191,24 +1191,26 @@ async function handleSubmitScore(
 
   const isPersonalBest = !prev || timeMs < prev.timeMs;
 
-  await env.DB.prepare(
-    `INSERT INTO scores (puzzle_id, user_id, username, avatar_url, time_ms, solved_at)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(puzzle_id, user_id) DO UPDATE SET
-       username = excluded.username,
-       avatar_url = excluded.avatar_url,
-       time_ms = CASE WHEN excluded.time_ms < scores.time_ms THEN excluded.time_ms ELSE scores.time_ms END,
-       solved_at = CASE WHEN excluded.time_ms < scores.time_ms THEN excluded.solved_at ELSE scores.solved_at END`
-  )
-    .bind(
-      puzzleId,
-      user.id.slice(0, 64),
-      user.username.slice(0, 64),
-      user.avatarUrl ? user.avatarUrl.slice(0, 300) : null,
-      timeMs,
-      now
+  if (isPersonalBest) {
+    await env.DB.prepare(
+      `INSERT INTO scores (puzzle_id, user_id, username, avatar_url, time_ms, solved_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(puzzle_id, user_id) DO UPDATE SET
+         username = excluded.username,
+         avatar_url = excluded.avatar_url,
+         time_ms = CASE WHEN excluded.time_ms < scores.time_ms THEN excluded.time_ms ELSE scores.time_ms END,
+         solved_at = CASE WHEN excluded.time_ms < scores.time_ms THEN excluded.solved_at ELSE scores.solved_at END`
     )
-    .run();
+      .bind(
+        puzzleId,
+        user.id.slice(0, 64),
+        user.username.slice(0, 64),
+        user.avatarUrl ? user.avatarUrl.slice(0, 300) : null,
+        timeMs,
+        now
+      )
+      .run();
+  }
 
   const scores = await fetchScores(env, puzzleId);
   const rank = scores.findIndex((s) => s.userId === user.id) + 1;
