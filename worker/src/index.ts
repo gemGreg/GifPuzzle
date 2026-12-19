@@ -38,6 +38,7 @@ interface KlipyGifRaw {
 
 interface GifItem {
   id: string;
+  slug?: string;
   title: string;
   mediaUrl: string;
   previewUrl: string;
@@ -53,6 +54,7 @@ const MAX_ACTIVE_PER_CHANNEL = 10;
 interface StoredPuzzle {
   id: string;
   klipyId: string;
+  slug?: string | null;
   title: string;
   mediaUrl: string;
   previewUrl: string;
@@ -270,6 +272,7 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
     'ALTER TABLE puzzles ADD COLUMN is_closed INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE puzzles ADD COLUMN expires_at INTEGER',
     'ALTER TABLE puzzles ADD COLUMN piece_count INTEGER NOT NULL DEFAULT 24',
+    'ALTER TABLE puzzles ADD COLUMN slug TEXT',
     'CREATE INDEX IF NOT EXISTS idx_puzzles_channel_created ON puzzles(channel_id, created_at DESC)',
   ]) {
     try {
@@ -353,6 +356,7 @@ function normalizeKlipyItem(raw: KlipyGifRaw): GifItem | null {
 
   return {
     id: String(raw.id ?? raw.slug ?? generateShortId(6)),
+    slug: raw.slug?.trim() || undefined,
     title: (raw.title || raw.slug || 'Klipy GIF').replace(/-/g, ' ').trim(),
     mediaUrl: playFormat.url,
     previewUrl: previewFormat.url,
@@ -704,6 +708,7 @@ async function handleStartPuzzle(
 async function handleCreatePuzzle(request: Request, env: Env): Promise<Response> {
   const body = (await request.json().catch(() => null)) as {
     klipyId?: string;
+    slug?: string | null;
     title?: string;
     mediaUrl?: string;
     previewUrl?: string;
@@ -753,6 +758,7 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
   const puzzle: StoredPuzzle = {
     id,
     klipyId: body.klipyId ?? '',
+    slug: body.slug ? body.slug.trim().slice(0, 200) : null,
     title: body.title.slice(0, 120),
     mediaUrl: body.mediaUrl,
     previewUrl: safePreviewUrl,
@@ -775,14 +781,15 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     await ensureDbSchema(env.DB);
     await env.DB.prepare(
       `INSERT INTO puzzles (
-        id, klipy_id, title, media_url, preview_url, thumb_url,
+        id, klipy_id, slug, title, media_url, preview_url, thumb_url,
         width, height, piece_count, seed, channel_id, chat_message_id, is_published, is_closed, expires_at,
         created_by_id, created_by_name, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         puzzle.id,
         puzzle.klipyId,
+        puzzle.slug,
         puzzle.title,
         puzzle.mediaUrl,
         puzzle.previewUrl,
@@ -1032,7 +1039,7 @@ async function handleGetPuzzle(env: Env, puzzleId: string): Promise<Response> {
 
   await ensureDbSchema(env.DB);
   const row = await env.DB.prepare(
-    `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
+    `SELECT id, klipy_id AS klipyId, slug, title, media_url AS mediaUrl,
             preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
             width, height, COALESCE(piece_count, 24) AS pieceCount, seed,
             channel_id AS channelId, chat_message_id AS chatMessageId,
