@@ -262,11 +262,28 @@ input {
   border-color: rgba(87, 242, 135, 0.48);
 }
 
+.challenge-card.is-ended {
+  border-color: var(--border);
+  opacity: 0.8;
+  cursor: default;
+  pointer-events: none;
+}
+
+.challenge-card.is-ended:hover {
+  transform: none;
+  border-color: var(--border);
+  background: var(--bg-panel);
+}
+
 .challenge-card-top {
   display: flex;
   align-items: center;
   gap: 10px;
   padding-right: 24px;
+}
+
+.challenge-card.is-ended .challenge-card-top {
+  padding-right: 0;
 }
 
 .challenge-cancel-btn {
@@ -338,6 +355,20 @@ input {
   background: rgba(87, 242, 135, 0.14);
   color: var(--green);
   border: 1px solid rgba(87, 242, 135, 0.32);
+}
+
+.challenge-ended-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
 }
 
 .challenge-stat {

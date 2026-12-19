@@ -105,6 +105,20 @@ export class ClassicGifJigsaw {
   private lastFrameW = 0;
   private lastFrameH = 0;
 
+  private bgLayerCanvas: HTMLCanvasElement;
+  private bgLayerCtx: CanvasRenderingContext2D | null;
+  private bgLayerValid = false;
+  private dragLayerCanvas: HTMLCanvasElement;
+  private dragLayerCtx: CanvasRenderingContext2D | null;
+  private dragLayerOriginX = 0;
+  private dragLayerOriginY = 0;
+  private dragLayerW = 0;
+  private dragLayerH = 0;
+  private dragDeltaX = 0;
+  private dragDeltaY = 0;
+  private dragPauseStartMs = 0;
+  private lastDrawnMedia: CanvasImageSource | null = null;
+
   private demoAnimator: DemoAnimator | null = null;
   private audioCtx: AudioContext | null = null;
   private isLightTheme = false;
@@ -144,6 +158,10 @@ export class ClassicGifJigsaw {
 
     this.frameCanvas = document.createElement('canvas');
     this.frameCtx = this.frameCanvas.getContext('2d');
+    this.bgLayerCanvas = document.createElement('canvas');
+    this.bgLayerCtx = this.bgLayerCanvas.getContext('2d');
+    this.dragLayerCanvas = document.createElement('canvas');
+    this.dragLayerCtx = this.dragLayerCanvas.getContext('2d');
 
     if (typeof window !== 'undefined' && window.matchMedia) {
       this.colorSchemeMedia = window.matchMedia('(prefers-color-scheme: light)');
@@ -291,7 +309,13 @@ export class ClassicGifJigsaw {
     this.animatedTotalMs = 0;
     this.frameCanvas.width = 0;
     this.frameCanvas.height = 0;
+    this.bgLayerCanvas.width = 0;
+    this.bgLayerCanvas.height = 0;
+    this.bgLayerValid = false;
+    this.dragLayerCanvas.width = 0;
+    this.dragLayerCanvas.height = 0;
     this.lastFrameSource = null;
+    this.lastDrawnMedia = null;
     if (this.audioCtx) {
       void this.audioCtx.close();
       this.audioCtx = null;
@@ -636,6 +660,7 @@ export class ClassicGifJigsaw {
 
     this.nextZ = this.pieces.length + 1;
     this.sortDirty = true;
+    this.bgLayerValid = false;
 
     if (this.callbacks.startSolved) {
       this.solved = true;
@@ -795,6 +820,10 @@ export class ClassicGifJigsaw {
           }
         }
         this.sortDirty = true;
+        this.dragDeltaX = 0;
+        this.dragDeltaY = 0;
+        this.dragPauseStartMs = performance.now();
+        this.prepareDragLayers(this.dragGroupId);
 
         try {
           this.canvas.setPointerCapture(e.pointerId);
@@ -814,6 +843,8 @@ export class ClassicGifJigsaw {
     const dy = y - this.lastPointerY;
     this.lastPointerX = x;
     this.lastPointerY = y;
+    this.dragDeltaX += dx;
+    this.dragDeltaY += dy;
 
     for (const p of this.pieces) {
       if (p.groupId === this.dragGroupId) {
@@ -830,6 +861,20 @@ export class ClassicGifJigsaw {
     this.dragGroupId = null;
     this.dragPointerId = null;
     this.canvas.style.cursor = 'grab';
+
+    // Resume animated GIF/WebP cleanly from the exact paused frame
+    if (this.dragPauseStartMs > 0) {
+      const pausedMs = Math.max(0, performance.now() - this.dragPauseStartMs);
+      if (this.animatedStartMs > 0) {
+        this.animatedStartMs += pausedMs;
+      }
+      this.dragPauseStartMs = 0;
+    }
+    this.bgLayerValid = false;
+    this.dragLayerCanvas.width = 0;
+    this.dragLayerCanvas.height = 0;
+    this.dragDeltaX = 0;
+    this.dragDeltaY = 0;
 
     const snapped = this.trySnapGroup(droppedGroupId);
     const groupPieces = this.pieces.filter((p) => p.groupId === droppedGroupId);
@@ -1011,7 +1056,164 @@ export class ClassicGifJigsaw {
     this.rafId = requestAnimationFrame(render);
   }
 
+  private drawSinglePiece(
+    ctx: CanvasRenderingContext2D,
+    piece: JigsawPiece,
+    pieceMedia: CanvasImageSource | null,
+    isDragged: boolean,
+    now: number
+  ): void {
+    ctx.save();
+    ctx.translate(piece.offsetX, piece.offsetY);
+
+    // Fast blur-free drop shadow (much smoother than per-piece shadowBlur on mobile GPUs)
+    ctx.save();
+    ctx.translate(isDragged ? 3 : 1, isDragged ? 6 : 2);
+    ctx.fillStyle = isDragged ? 'rgba(0, 0, 0, 0.36)' : 'rgba(0, 0, 0, 0.24)';
+    ctx.fill(piece.path);
+    ctx.restore();
+
+    // Clip to the organic piece path and blit only the sub-rectangle covering piece.bbox
+    ctx.save();
+    ctx.clip(piece.path);
+    if (pieceMedia && this.puzzleW > 0 && this.puzzleH > 0) {
+      if (pieceMedia === this.frameCanvas && this.lastFrameW > 0 && this.lastFrameH > 0) {
+        const pad = 2;
+        const sx = Math.max(0, Math.floor(piece.bbox.x - pad));
+        const sy = Math.max(0, Math.floor(piece.bbox.y - pad));
+        const sw = Math.min(this.lastFrameW - sx, Math.ceil(piece.bbox.w + pad * 2));
+        const sh = Math.min(this.lastFrameH - sy, Math.ceil(piece.bbox.h + pad * 2));
+        if (sw > 0 && sh > 0) {
+          ctx.drawImage(pieceMedia, sx, sy, sw, sh, sx, sy, sw, sh);
+        }
+      } else {
+        ctx.drawImage(pieceMedia, 0, 0, this.puzzleW, this.puzzleH);
+      }
+    } else {
+      ctx.fillStyle = '#2b2d31';
+      ctx.fill(piece.path);
+    }
+    ctx.restore();
+
+    // Subtle bevel highlight & outer edge stroke
+    if (now < piece.flashUntil) {
+      ctx.strokeStyle = '#57f287';
+      ctx.lineWidth = 2.5;
+    } else {
+      ctx.strokeStyle = isDragged ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.38)';
+      ctx.lineWidth = isDragged ? 1.8 : 1.15;
+    }
+    ctx.stroke(piece.path);
+
+    ctx.restore();
+  }
+
+  private ensureScaledFrame(media: CanvasImageSource | null): CanvasImageSource | null {
+    if (!media || !this.frameCtx || this.puzzleW <= 0 || this.puzzleH <= 0) {
+      return media;
+    }
+    const targetW = Math.max(1, Math.round(this.puzzleW));
+    const targetH = Math.max(1, Math.round(this.puzzleH));
+    const resized = this.lastFrameW !== targetW || this.lastFrameH !== targetH;
+    if (resized) {
+      this.frameCanvas.width = targetW;
+      this.frameCanvas.height = targetH;
+      this.lastFrameW = targetW;
+      this.lastFrameH = targetH;
+    }
+    const isStaticFrameCanvas = this.animatedFrames.length > 0;
+    if (resized || !isStaticFrameCanvas || this.lastFrameSource !== media) {
+      this.frameCtx.clearRect(0, 0, targetW, targetH);
+      this.frameCtx.drawImage(media, 0, 0, targetW, targetH);
+      this.lastFrameSource = media;
+    }
+    return this.frameCanvas;
+  }
+
+  private prepareDragLayers(dragGroupId: number): void {
+    this.bgLayerValid = false;
+    if (
+      !this.bgLayerCtx ||
+      !this.dragLayerCtx ||
+      this.boardW <= 0 ||
+      this.boardH <= 0
+    ) {
+      return;
+    }
+
+    const media = this.lastDrawnMedia ?? this.getMediaSource();
+    const pieceMedia = this.ensureScaledFrame(media);
+    const now = performance.now();
+
+    if (this.sortDirty || this.sortedPieces.length !== this.pieces.length) {
+      this.sortedPieces = [...this.pieces].sort((a, b) => a.zOrder - b.zOrder);
+      this.sortDirty = false;
+    }
+
+    // 1. Pre-render all static (non-dragged) pieces into bgLayerCanvas
+    const bgW = Math.max(1, Math.round(this.boardW * this.dpr));
+    const bgH = Math.max(1, Math.round(this.boardH * this.dpr));
+    if (this.bgLayerCanvas.width !== bgW || this.bgLayerCanvas.height !== bgH) {
+      this.bgLayerCanvas.width = bgW;
+      this.bgLayerCanvas.height = bgH;
+    }
+    const bctx = this.bgLayerCtx;
+    bctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    bctx.fillStyle = this.isLightTheme ? '#f2f3f5' : '#1e1f22';
+    bctx.fillRect(0, 0, this.boardW, this.boardH);
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const draggedPieces: JigsawPiece[] = [];
+
+    for (const piece of this.sortedPieces) {
+      if (piece.groupId === dragGroupId) {
+        draggedPieces.push(piece);
+        minX = Math.min(minX, piece.offsetX + piece.bbox.x);
+        minY = Math.min(minY, piece.offsetY + piece.bbox.y);
+        maxX = Math.max(maxX, piece.offsetX + piece.bbox.x + piece.bbox.w);
+        maxY = Math.max(maxY, piece.offsetY + piece.bbox.y + piece.bbox.h);
+      } else {
+        this.drawSinglePiece(bctx, piece, pieceMedia, false, now);
+      }
+    }
+
+    if (draggedPieces.length === 0 || !Number.isFinite(minX)) {
+      return;
+    }
+
+    // 2. Pre-render the dragged group tightly (with padding for offset shadow & stroke)
+    const pad = 12;
+    const originX = Math.floor(minX - pad);
+    const originY = Math.floor(minY - pad);
+    const boxW = Math.max(1, Math.ceil(maxX - minX + pad * 2));
+    const boxH = Math.max(1, Math.ceil(maxY - minY + pad * 2));
+    this.dragLayerOriginX = originX;
+    this.dragLayerOriginY = originY;
+    this.dragLayerW = boxW;
+    this.dragLayerH = boxH;
+
+    this.dragLayerCanvas.width = Math.max(1, Math.round(boxW * this.dpr));
+    this.dragLayerCanvas.height = Math.max(1, Math.round(boxH * this.dpr));
+    const dctx = this.dragLayerCtx;
+    dctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    dctx.clearRect(0, 0, boxW, boxH);
+    dctx.translate(-originX, -originY);
+
+    for (const piece of draggedPieces) {
+      this.drawSinglePiece(dctx, piece, pieceMedia, true, now);
+    }
+
+    this.bgLayerValid = true;
+  }
+
   private getMediaSource(): CanvasImageSource | null {
+    // Pause animation while dragging a piece for maximum smoothness on mobile
+    if (this.dragGroupId !== null && this.lastDrawnMedia) {
+      return this.lastDrawnMedia;
+    }
     if (this.animatedFrames.length > 0 && this.animatedTotalMs > 0) {
       let elapsed = (performance.now() - this.animatedStartMs) % this.animatedTotalMs;
       for (const frame of this.animatedFrames) {
@@ -1034,12 +1236,33 @@ export class ClassicGifJigsaw {
 
   private draw(now: number): void {
     const ctx = this.ctx;
-    ctx.clearRect(0, 0, this.boardW, this.boardH);
+
+    // Ultra-fast 2-blit drag path: 1 blit for all static pieces + 1 blit for the dragged group
+    if (
+      this.dragGroupId !== null &&
+      this.bgLayerValid &&
+      !this.showGhost &&
+      !this.solved &&
+      this.dragLayerCanvas.width > 0
+    ) {
+      ctx.drawImage(this.bgLayerCanvas, 0, 0, this.boardW, this.boardH);
+      ctx.drawImage(
+        this.dragLayerCanvas,
+        this.dragLayerOriginX + this.dragDeltaX,
+        this.dragLayerOriginY + this.dragDeltaY,
+        this.dragLayerW,
+        this.dragLayerH
+      );
+      return;
+    }
 
     ctx.fillStyle = this.isLightTheme ? '#f2f3f5' : '#1e1f22';
     ctx.fillRect(0, 0, this.boardW, this.boardH);
 
     const media = this.getMediaSource();
+    if (media) {
+      this.lastDrawnMedia = media;
+    }
 
     // Completed puzzle celebration view (shifts cleanly beside the victory panel)
     if (this.solved && media) {
@@ -1068,26 +1291,8 @@ export class ClassicGifJigsaw {
       return;
     }
 
-    // Scale current animated frame ONCE into a shared offscreen buffer (avoids 24-48x full-frame scaling per RAF)
-    let pieceMedia: CanvasImageSource | null = media;
-    if (media && this.frameCtx && this.puzzleW > 0 && this.puzzleH > 0) {
-      const targetW = Math.max(1, Math.round(this.puzzleW));
-      const targetH = Math.max(1, Math.round(this.puzzleH));
-      const resized = this.lastFrameW !== targetW || this.lastFrameH !== targetH;
-      if (resized) {
-        this.frameCanvas.width = targetW;
-        this.frameCanvas.height = targetH;
-        this.lastFrameW = targetW;
-        this.lastFrameH = targetH;
-      }
-      const isStaticFrameCanvas = this.animatedFrames.length > 0;
-      if (resized || !isStaticFrameCanvas || this.lastFrameSource !== media) {
-        this.frameCtx.clearRect(0, 0, targetW, targetH);
-        this.frameCtx.drawImage(media, 0, 0, targetW, targetH);
-        this.lastFrameSource = media;
-      }
-      pieceMedia = this.frameCanvas;
-    }
+    // Scale current animated frame ONCE into a shared offscreen buffer
+    const pieceMedia = this.ensureScaledFrame(media);
 
     if (this.sortDirty || this.sortedPieces.length !== this.pieces.length) {
       this.sortedPieces = [...this.pieces].sort((a, b) => a.zOrder - b.zOrder);
@@ -1095,40 +1300,7 @@ export class ClassicGifJigsaw {
     }
 
     for (const piece of this.sortedPieces) {
-      ctx.save();
-      ctx.translate(piece.offsetX, piece.offsetY);
-
-      const isDragged = piece.groupId === this.dragGroupId;
-
-      // Fast blur-free drop shadow (much smoother than per-piece shadowBlur on mobile GPUs)
-      ctx.save();
-      ctx.translate(isDragged ? 3 : 1, isDragged ? 6 : 2);
-      ctx.fillStyle = isDragged ? 'rgba(0, 0, 0, 0.36)' : 'rgba(0, 0, 0, 0.24)';
-      ctx.fill(piece.path);
-      ctx.restore();
-
-      ctx.fillStyle = '#2b2d31';
-      ctx.fill(piece.path);
-
-      // Clip to the organic piece path and blit the shared scaled frame
-      ctx.save();
-      ctx.clip(piece.path);
-      if (pieceMedia) {
-        ctx.drawImage(pieceMedia, 0, 0, this.puzzleW, this.puzzleH);
-      }
-      ctx.restore();
-
-      // Subtle bevel highlight & outer edge stroke
-      if (now < piece.flashUntil) {
-        ctx.strokeStyle = '#57f287';
-        ctx.lineWidth = 2.5;
-      } else {
-        ctx.strokeStyle = isDragged ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.38)';
-        ctx.lineWidth = isDragged ? 1.8 : 1.15;
-      }
-      ctx.stroke(piece.path);
-
-      ctx.restore();
+      this.drawSinglePiece(ctx, piece, pieceMedia, piece.groupId === this.dragGroupId, now);
     }
 
     // Crisp, fully visible Preview overlay centered ON TOP of the pieces

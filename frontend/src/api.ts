@@ -161,22 +161,36 @@ export async function createPuzzle(
   }
 }
 
-export async function fetchChannelChallenges(
+export async function fetchChannelChallengeLists(
   channelId: string | null,
   userId?: string | null
-): Promise<ChannelChallengeItem[]> {
-  if (!channelId) return [];
+): Promise<{ active: ChannelChallengeItem[]; ended: ChannelChallengeItem[] }> {
+  if (!channelId) return { active: [], ended: [] };
   try {
     const query = userId ? `?userId=${encodeURIComponent(userId)}` : '';
     const res = await fetch(
       `${getApiBase()}/channels/${encodeURIComponent(channelId)}/puzzles${query}`
     );
-    if (!res.ok) return [];
-    const data = (await res.json()) as { items?: ChannelChallengeItem[] };
-    return Array.isArray(data.items) ? data.items : [];
+    if (!res.ok) return { active: [], ended: [] };
+    const data = (await res.json()) as {
+      items?: ChannelChallengeItem[];
+      endedItems?: ChannelChallengeItem[];
+    };
+    return {
+      active: Array.isArray(data.items) ? data.items : [],
+      ended: Array.isArray(data.endedItems) ? data.endedItems : [],
+    };
   } catch {
-    return [];
+    return { active: [], ended: [] };
   }
+}
+
+export async function fetchChannelChallenges(
+  channelId: string | null,
+  userId?: string | null
+): Promise<ChannelChallengeItem[]> {
+  const { active } = await fetchChannelChallengeLists(channelId, userId);
+  return active;
 }
 
 export async function checkChannelBotStatus(channelId: string | null): Promise<boolean> {

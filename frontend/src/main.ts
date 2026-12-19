@@ -4,7 +4,7 @@ import {
   checkChannelBotStatus,
   consumePendingLaunch,
   createPuzzle,
-  fetchChannelChallenges,
+  fetchChannelChallengeLists,
   fetchPuzzle,
   fetchTrendingGifs,
   getPlayableMediaUrl,
@@ -220,6 +220,11 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
           <div class="challenges-strip" id="challengesStrip"></div>
         </section>
 
+        <section id="endedChallengesSection" style="display:none;">
+          <h3 class="section-heading">🏁 Ended Challenges (Last 24h)</h3>
+          <div class="challenges-strip" id="endedChallengesStrip"></div>
+        </section>
+
         <section>
           <h3 class="section-heading" id="gifSectionHeading">🎬 Start a New Puzzle</h3>
           <div class="gif-grid" id="gifGrid">
@@ -260,21 +265,36 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
   };
 
   const loadChallenges = async () => {
-    const challenges = await fetchChannelChallenges(currentChannelId, currentUser.id);
+    const { active, ended } = await fetchChannelChallengeLists(currentChannelId, currentUser.id);
     const section = document.getElementById('challengesSection');
     const strip = document.getElementById('challengesStrip');
-    if (!section || !strip) return;
+    const endedSection = document.getElementById('endedChallengesSection');
+    const endedStrip = document.getElementById('endedChallengesStrip');
 
-    if (challenges.length === 0) {
-      section.style.display = 'none';
-      return;
+    if (section && strip) {
+      if (active.length === 0) {
+        section.style.display = 'none';
+      } else {
+        section.style.display = 'block';
+        strip.innerHTML = '';
+        for (const ch of active) {
+          strip.appendChild(renderChallengeCard(ch, demoUpdaters, false));
+        }
+      }
     }
 
-    section.style.display = 'block';
-    strip.innerHTML = '';
-    for (const ch of challenges) {
-      strip.appendChild(renderChallengeCard(ch, demoUpdaters));
+    if (endedSection && endedStrip) {
+      if (ended.length === 0) {
+        endedSection.style.display = 'none';
+      } else {
+        endedSection.style.display = 'block';
+        endedStrip.innerHTML = '';
+        for (const ch of ended) {
+          endedStrip.appendChild(renderChallengeCard(ch, demoUpdaters, true));
+        }
+      }
     }
+
     startDemoLoop();
   };
 
@@ -414,11 +434,16 @@ function formatTimeLeft(expiresAt?: number | null): string {
 
 function renderChallengeCard(
   ch: ChannelChallengeItem,
-  demoUpdaters: Array<(t: number) => void>
+  demoUpdaters: Array<(t: number) => void>,
+  isEnded = false
 ): HTMLElement {
   const card = document.createElement('div');
   const hasPlayed = typeof ch.myRank === 'number' && ch.myRank > 0;
-  card.className = hasPlayed ? 'challenge-card is-played' : 'challenge-card';
+  card.className = isEnded
+    ? 'challenge-card is-ended'
+    : hasPlayed
+    ? 'challenge-card is-played'
+    : 'challenge-card';
 
   const topRow = document.createElement('div');
   topRow.className = 'challenge-card-top';
@@ -428,13 +453,24 @@ function renderChallengeCard(
   thumb.appendChild(createThumbElement(ch.thumbUrl || ch.previewUrl, demoUpdaters, 136, 104));
 
   const pcs = ch.pieceCount === 48 ? 48 : 24;
-  const countText = `${pcs} pcs • ${ch.playerCount} ${
-    ch.playerCount === 1 ? 'player' : 'players'
-  } • ⏳ ${formatTimeLeft(ch.expiresAt)}`;
+  const countText = isEnded
+    ? `${pcs} pcs • ${ch.playerCount} ${ch.playerCount === 1 ? 'player' : 'players'} played`
+    : `${pcs} pcs • ${ch.playerCount} ${
+        ch.playerCount === 1 ? 'player' : 'players'
+      } • ⏳ ${formatTimeLeft(ch.expiresAt)}`;
 
   const meta = document.createElement('div');
   meta.className = 'challenge-meta';
-  if (hasPlayed && ch.myTimeMs !== null && ch.myTimeMs !== undefined) {
+  if (isEnded) {
+    const endedLabel =
+      hasPlayed && ch.myTimeMs !== null && ch.myTimeMs !== undefined
+        ? `🏁 Ended • #${ch.myRank} (${formatTime(ch.myTimeMs)})`
+        : '🏁 Ended';
+    meta.innerHTML = `
+      <div class="challenge-ended-badge">${escapeHtml(endedLabel)}</div>
+      <div class="challenge-sub">${escapeHtml(countText)}</div>
+    `;
+  } else if (hasPlayed && ch.myTimeMs !== null && ch.myTimeMs !== undefined) {
     meta.innerHTML = `
       <div class="challenge-played-badge">✅ Played • #${ch.myRank} (${formatTime(ch.myTimeMs)})</div>
       <div class="challenge-sub">${escapeHtml(countText)}</div>
@@ -457,7 +493,7 @@ function renderChallengeCard(
   // Compact leaderboard preview (top 3 + current player's row if ranked outside top 3)
   const scores = Array.isArray(ch.topScores) ? ch.topScores : [];
   if (scores.length > 0) {
-    const medals = ['🥇', '🥈', '🥉'];
+    const medals = isEnded ? ['👑', '🥈', '🥉'] : ['🥇', '🥈', '🥉'];
     const lb = document.createElement('div');
     lb.className = 'challenge-leaderboard';
     const topThree = scores.slice(0, 3);
@@ -491,6 +527,11 @@ function renderChallengeCard(
     card.appendChild(lb);
   }
 
+  // Ended challenges are read-only (no cancel button, no click handler)
+  if (isEnded) {
+    return card;
+  }
+
   // Author can end/cancel their own challenge directly from the card
   if (ch.createdById === currentUser.id) {
     const cancelBtn = document.createElement('button');
@@ -503,7 +544,7 @@ function renderChallengeCard(
       const confirmed = await showConfirmDialog({
         title: 'End Challenge?',
         message:
-          'Are you sure you want to end this challenge? It will be removed from Active Challenges and final results will be posted to chat.',
+          'Are you sure you want to end this challenge? It will be deleted immediately and final results will be posted to chat.',
         confirmLabel: 'End Challenge',
       });
       if (!confirmed) return;
@@ -511,12 +552,7 @@ function renderChallengeCard(
       cancelBtn.disabled = true;
       const ok = await cancelPuzzle(ch.id, currentUser.id);
       if (ok) {
-        card.remove();
-        const strip = document.getElementById('challengesStrip');
-        const section = document.getElementById('challengesSection');
-        if (strip && section && strip.children.length === 0) {
-          section.style.display = 'none';
-        }
+        void renderPickerScreen();
         showToast('Challenge ended & final results posted.');
       } else {
         cancelBtn.disabled = false;

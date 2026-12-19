@@ -835,38 +835,78 @@ async function handleGetChannelPuzzles(
   channelId: string
 ): Promise<Response> {
   const now = Date.now();
+  const endedCutoff = now - CHALLENGE_DURATION_MS;
   const userId = new URL(request.url).searchParams.get('userId')?.trim() ?? '';
 
   if (!env.DB) {
-    const items = [...memoryPuzzles.values()]
-      .filter(
-        (p) =>
-          p.channelId === channelId &&
-          p.isPublished &&
-          !p.isClosed &&
-          (p.expiresAt === null || p.expiresAt > now)
-      )
+    // Delete any manually closed puzzles or puzzles past 48h (24h active + 24h ended)
+    for (const [id, p] of memoryPuzzles.entries()) {
+      const expireTime = p.expiresAt ?? p.createdAt + CHALLENGE_DURATION_MS;
+      if (p.isClosed || expireTime <= endedCutoff) {
+        memoryPuzzles.delete(id);
+        memoryScores.delete(id);
+      }
+    }
+
+    const channelPuzzles = [...memoryPuzzles.values()].filter(
+      (p) => p.channelId === channelId && p.isPublished && !p.isClosed
+    );
+    const decorate = (p: StoredPuzzle) => {
+      const scores = [...(memoryScores.get(p.id) ?? [])].sort((a, b) => a.timeMs - b.timeMs);
+      const myIdx = userId ? scores.findIndex((s) => s.userId === userId) : -1;
+      return {
+        ...p,
+        playerCount: scores.length,
+        bestTimeMs: scores[0]?.timeMs ?? null,
+        bestUsername: scores[0]?.username ?? null,
+        topScores: scores.slice(0, 5),
+        myRank: myIdx >= 0 ? myIdx + 1 : null,
+        myTimeMs: myIdx >= 0 ? scores[myIdx].timeMs : null,
+      };
+    };
+
+    const items = channelPuzzles
+      .filter((p) => p.expiresAt === null || p.expiresAt > now)
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, 8)
-      .map((p) => {
-        const scores = [...(memoryScores.get(p.id) ?? [])].sort((a, b) => a.timeMs - b.timeMs);
-        const myIdx = userId ? scores.findIndex((s) => s.userId === userId) : -1;
-        return {
-          ...p,
-          playerCount: scores.length,
-          bestTimeMs: scores[0]?.timeMs ?? null,
-          bestUsername: scores[0]?.username ?? null,
-          topScores: scores.slice(0, 5),
-          myRank: myIdx >= 0 ? myIdx + 1 : null,
-          myTimeMs: myIdx >= 0 ? scores[myIdx].timeMs : null,
-        };
-      });
-    return jsonResponse({ items });
+      .map(decorate);
+
+    const endedItems = channelPuzzles
+      .filter((p) => p.expiresAt !== null && p.expiresAt <= now && p.expiresAt > endedCutoff)
+      .sort((a, b) => (b.expiresAt ?? 0) - (a.expiresAt ?? 0))
+      .slice(0, 8)
+      .map(decorate);
+
+    return jsonResponse({ items, endedItems });
   }
 
   await ensureDbSchema(env.DB);
-  const { results } = await env.DB.prepare(
-    `SELECT
+  // Automatically delete manually closed puzzles and any puzzles older than 48h (24h active + 24h ended)
+  await env.DB.batch([
+    env.DB.prepare(
+      `DELETE FROM scores
+       WHERE puzzle_id IN (
+         SELECT id FROM puzzles
+         WHERE COALESCE(is_closed, 0) = 1
+            OR COALESCE(expires_at, created_at + ?) <= ?
+       )`
+    ).bind(CHALLENGE_DURATION_MS, endedCutoff),
+    env.DB.prepare(
+      `DELETE FROM puzzle_starts
+       WHERE puzzle_id IN (
+         SELECT id FROM puzzles
+         WHERE COALESCE(is_closed, 0) = 1
+            OR COALESCE(expires_at, created_at + ?) <= ?
+       )`
+    ).bind(CHALLENGE_DURATION_MS, endedCutoff),
+    env.DB.prepare(
+      `DELETE FROM puzzles
+       WHERE COALESCE(is_closed, 0) = 1
+          OR COALESCE(expires_at, created_at + ?) <= ?`
+    ).bind(CHALLENGE_DURATION_MS, endedCutoff),
+  ]);
+
+  const selectCols = `
        p.id,
        p.klipy_id AS klipyId,
        p.title,
@@ -882,23 +922,44 @@ async function handleGetChannelPuzzles(
        p.expires_at AS expiresAt,
        p.created_by_id AS createdById,
        p.created_by_name AS createdByName,
-       p.created_at AS createdAt
-     FROM puzzles p
-     WHERE p.channel_id = ?
-       AND p.is_published = 1
-       AND COALESCE(p.is_closed, 0) = 0
-       AND (p.expires_at IS NULL OR p.expires_at > ?)
-     ORDER BY p.created_at DESC
-     LIMIT 8`
-  )
-    .bind(channelId, now)
-    .all<Record<string, unknown> & { id: string }>();
+       p.created_at AS createdAt`;
 
-  const puzzles = results ?? [];
+  const [activeRes, endedRes] = await Promise.all([
+    env.DB.prepare(
+      `SELECT ${selectCols}
+       FROM puzzles p
+       WHERE p.channel_id = ?
+         AND p.is_published = 1
+         AND COALESCE(p.is_closed, 0) = 0
+         AND (p.expires_at IS NULL OR p.expires_at > ?)
+       ORDER BY p.created_at DESC
+       LIMIT 8`
+    )
+      .bind(channelId, now)
+      .all<Record<string, unknown> & { id: string }>(),
+    env.DB.prepare(
+      `SELECT ${selectCols}
+       FROM puzzles p
+       WHERE p.channel_id = ?
+         AND p.is_published = 1
+         AND COALESCE(p.is_closed, 0) = 0
+         AND p.expires_at IS NOT NULL
+         AND p.expires_at <= ?
+         AND p.expires_at > ?
+       ORDER BY p.expires_at DESC
+       LIMIT 8`
+    )
+      .bind(channelId, now, endedCutoff)
+      .all<Record<string, unknown> & { id: string }>(),
+  ]);
+
+  const activePuzzles = activeRes.results ?? [];
+  const endedPuzzles = endedRes.results ?? [];
+  const allPuzzles = [...activePuzzles, ...endedPuzzles];
   const scoresByPuzzle = new Map<string, StoredScore[]>();
 
-  if (puzzles.length > 0) {
-    const placeholders = puzzles.map(() => '?').join(',');
+  if (allPuzzles.length > 0) {
+    const placeholders = allPuzzles.map(() => '?').join(',');
     const scoreRows = await env.DB.prepare(
       `SELECT puzzle_id AS puzzleId, user_id AS userId, username, avatar_url AS avatarUrl,
               time_ms AS timeMs, solved_at AS solvedAt
@@ -906,7 +967,7 @@ async function handleGetChannelPuzzles(
        WHERE puzzle_id IN (${placeholders})
        ORDER BY time_ms ASC, solved_at ASC`
     )
-      .bind(...puzzles.map((p) => p.id))
+      .bind(...allPuzzles.map((p) => p.id))
       .all<StoredScore & { puzzleId: string }>();
 
     for (const row of scoreRows.results ?? []) {
@@ -922,7 +983,7 @@ async function handleGetChannelPuzzles(
     }
   }
 
-  const items = puzzles.map((p) => {
+  const decorateRow = (p: Record<string, unknown> & { id: string }) => {
     const scores = scoresByPuzzle.get(p.id) ?? [];
     const myIdx = userId ? scores.findIndex((s) => s.userId === userId) : -1;
     return {
@@ -934,9 +995,12 @@ async function handleGetChannelPuzzles(
       myRank: myIdx >= 0 ? myIdx + 1 : null,
       myTimeMs: myIdx >= 0 ? scores[myIdx].timeMs : null,
     };
-  });
+  };
 
-  return jsonResponse({ items });
+  return jsonResponse({
+    items: activePuzzles.map(decorateRow),
+    endedItems: endedPuzzles.map(decorateRow),
+  });
 }
 
 async function handleGetChannelBotStatus(env: Env, channelId: string): Promise<Response> {
@@ -1370,12 +1434,13 @@ async function handleCancelPuzzle(
       return jsonResponse({ error: 'Only the challenge author can end it.' }, 403);
     }
     puzzle.isClosed = true;
-    memoryPuzzles.set(puzzleId, puzzle);
     const scores = await fetchScores(env, puzzleId);
     if (puzzle.chatMessageId) {
       await syncDiscordChannelScoreboard(env, puzzle, scores);
     }
-    return jsonResponse({ closed: true });
+    memoryPuzzles.delete(puzzleId);
+    memoryScores.delete(puzzleId);
+    return jsonResponse({ closed: true, deleted: true });
   }
 
   await ensureDbSchema(env.DB);
@@ -1399,17 +1464,19 @@ async function handleCancelPuzzle(
     return jsonResponse({ error: 'Only the challenge author can end it.' }, 403);
   }
 
-  await env.DB.prepare('UPDATE puzzles SET is_closed = 1 WHERE id = ?')
-    .bind(puzzleId)
-    .run();
   puzzle.isClosed = true;
-
   if (puzzle.chatMessageId) {
     const scores = await fetchScores(env, puzzleId);
     await syncDiscordChannelScoreboard(env, puzzle, scores);
   }
 
-  return jsonResponse({ closed: true });
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM scores WHERE puzzle_id = ?').bind(puzzleId),
+    env.DB.prepare('DELETE FROM puzzle_starts WHERE puzzle_id = ?').bind(puzzleId),
+    env.DB.prepare('DELETE FROM puzzles WHERE id = ?').bind(puzzleId),
+  ]);
+
+  return jsonResponse({ closed: true, deleted: true });
 }
 
 function hexToUint8Array(hex: string): Uint8Array {
