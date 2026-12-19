@@ -336,11 +336,12 @@ function normalizeKlipyItem(raw: KlipyGifRaw): GifItem | null {
     file.md?.gif;
 
   const previewFormat =
-    file.xs?.webp ??
     file.sm?.webp ??
-    file.xs?.gif ??
-    file.sm?.gif ??
     file.md?.webp ??
+    file.sm?.gif ??
+    file.xs?.webp ??
+    file.md?.gif ??
+    file.xs?.gif ??
     file.xs?.mp4 ??
     playFormat;
 
