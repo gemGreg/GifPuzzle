@@ -968,9 +968,14 @@ function showVictoryPanel(
 
   const cardBtnClass = isJoinedChallenge || isExpired ? 'btn btn-primary' : 'btn';
   const hasBot = Boolean(currentChannelHasBot || payload.puzzle.chatMessageId || chatSynced);
+  const isChallengeOpen = Boolean(
+    isJoinedChallenge || payload.puzzle.isPublished || payload.puzzle.chatMessageId
+  );
+  const shareBtnStyle =
+    !hasBot && isChallengeOpen ? 'flex:1 1 100%;' : 'flex:1 1 100%;display:none;';
   const shareCardBtnHtml = hasBot
     ? ''
-    : `<button class="${cardBtnClass}" id="shareCardImgBtn" style="flex:1 1 100%;">🖼️ Share GIF Thumbnail + Ranking</button>`;
+    : `<button class="${cardBtnClass}" id="shareCardImgBtn" style="${shareBtnStyle}">🖼️ Share GIF Thumbnail + Ranking</button>`;
 
   const mySavedScore = scores.find((s) => s.userId === currentUser.id) ?? null;
   const keptBestPrefix =
@@ -1014,9 +1019,15 @@ function showVictoryPanel(
 
       const pub = await publishPuzzle(payload.puzzle.id);
       if (pub.published) {
+        payload.puzzle.isPublished = true;
         if (pub.postedByBot) {
           currentChannelHasBot = true;
           panel.querySelector('#shareCardImgBtn')?.remove();
+        } else if (!currentChannelHasBot) {
+          const shareBtn = panel.querySelector('#shareCardImgBtn') as HTMLButtonElement | null;
+          if (shareBtn) {
+            shareBtn.style.display = '';
+          }
         }
         victoryShareBtn.textContent = pub.postedByBot
           ? '✅ Challenge Opened in Chat'

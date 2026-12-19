@@ -28,6 +28,7 @@ export interface PuzzleRecord {
   seed: number;
   channelId?: string | null;
   chatMessageId?: string | null;
+  isPublished?: boolean | number;
   isClosed?: boolean | number;
   expiresAt?: number | null;
   createdById: string;
