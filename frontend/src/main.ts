@@ -35,6 +35,8 @@ let currentUser: UserInfo = {
 };
 let currentChannelId: string | null = null;
 let currentChannelHasBot = false;
+let currentUserActiveCount = 0;
+let currentChannelActiveCount = 0;
 let selectedPieceCount: 24 | 48 = 24;
 
 let activeEngine: ClassicGifJigsaw | null = null;
@@ -266,6 +268,8 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
 
   const loadChallenges = async () => {
     const { active, ended } = await fetchChannelChallengeLists(currentChannelId, currentUser.id);
+    currentChannelActiveCount = active.length;
+    currentUserActiveCount = active.filter((ch) => ch.createdById === currentUser.id).length;
     const section = document.getElementById('challengesSection');
     const strip = document.getElementById('challengesStrip');
     const endedSection = document.getElementById('endedChallengesSection');
@@ -961,10 +965,21 @@ function showVictoryPanel(
   }
 
   // Only show "Open Challenge in Chat" if this is a brand-new challenge created by the player
-  const openChallengeBtnHtml =
-    isJoinedChallenge || isExpired
-      ? ''
-      : '<button class="btn btn-primary" id="victoryShareBtn" style="flex:1 1 100%;">🏆 Open Challenge in Chat</button>';
+  const isUserLimitReached = currentUserActiveCount >= 2;
+  const isChannelLimitReached = currentChannelActiveCount >= 10;
+  let openChallengeBtnHtml = '';
+  if (!isJoinedChallenge && !isExpired) {
+    if (isUserLimitReached) {
+      openChallengeBtnHtml =
+        '<button class="btn" id="victoryShareBtn" disabled title="You already have 2 active challenges in this channel. End one to open another." style="flex:1 1 100%;">Limit Reached (2/2 Your Challenges)</button>';
+    } else if (isChannelLimitReached) {
+      openChallengeBtnHtml =
+        '<button class="btn" id="victoryShareBtn" disabled title="This channel already has 10 active challenges. Wait for one to end." style="flex:1 1 100%;">Channel Limit Reached (10/10)</button>';
+    } else {
+      openChallengeBtnHtml =
+        '<button class="btn btn-primary" id="victoryShareBtn" style="flex:1 1 100%;">🏆 Open Challenge in Chat</button>';
+    }
+  }
 
   const cardBtnClass = isJoinedChallenge || isExpired ? 'btn btn-primary' : 'btn';
   const hasBot = Boolean(currentChannelHasBot || payload.puzzle.chatMessageId || chatSynced);
@@ -1012,13 +1027,17 @@ function showVictoryPanel(
   stage.appendChild(panel);
 
   const victoryShareBtn = panel.querySelector('#victoryShareBtn') as HTMLButtonElement | null;
-  if (victoryShareBtn) {
+  if (victoryShareBtn && !victoryShareBtn.disabled) {
     victoryShareBtn.addEventListener('click', async () => {
       victoryShareBtn.disabled = true;
       victoryShareBtn.textContent = 'Opening challenge...';
 
       const pub = await publishPuzzle(payload.puzzle.id);
       if (pub.published) {
+        if (!payload.puzzle.isPublished) {
+          currentUserActiveCount += 1;
+          currentChannelActiveCount += 1;
+        }
         payload.puzzle.isPublished = true;
         if (pub.postedByBot) {
           currentChannelHasBot = true;
@@ -1040,9 +1059,33 @@ function showVictoryPanel(
         return;
       }
 
+      if (pub.code === 'USER_LIMIT') {
+        currentUserActiveCount = Math.max(currentUserActiveCount, 2);
+        victoryShareBtn.disabled = true;
+        victoryShareBtn.className = 'btn';
+        victoryShareBtn.textContent = 'Limit Reached (2/2 Your Challenges)';
+        victoryShareBtn.title =
+          pub.error ||
+          'You already have 2 active challenges in this channel. End one to open another.';
+        showToast(pub.error || 'Limit reached: max 2 active challenges per user.');
+        return;
+      }
+
+      if (pub.code === 'CHANNEL_LIMIT') {
+        currentChannelActiveCount = Math.max(currentChannelActiveCount, 10);
+        victoryShareBtn.disabled = true;
+        victoryShareBtn.className = 'btn';
+        victoryShareBtn.textContent = 'Channel Limit Reached (10/10)';
+        victoryShareBtn.title =
+          pub.error ||
+          'This channel already has 10 active challenges. Wait for one to end.';
+        showToast(pub.error || 'Channel limit reached: max 10 active challenges.');
+        return;
+      }
+
       victoryShareBtn.disabled = false;
       victoryShareBtn.textContent = '🏆 Open Challenge in Chat';
-      showToast('Could not open challenge.');
+      showToast(pub.error || 'Could not open challenge.');
     });
   }
 

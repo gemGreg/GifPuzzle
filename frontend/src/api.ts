@@ -242,13 +242,30 @@ export async function markPuzzleStarted(puzzleId: string, user: UserInfo): Promi
 
 export async function publishPuzzle(
   puzzleId: string
-): Promise<{ published: boolean; postedByBot: boolean; expiresAt?: number | null }> {
+): Promise<{
+  published: boolean;
+  postedByBot: boolean;
+  expiresAt?: number | null;
+  error?: string;
+  code?: string;
+}> {
   try {
     const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}/publish`, {
       method: 'POST',
       headers: { ...getAuthHeaders() },
     });
-    if (!res.ok) return { published: false, postedByBot: false };
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => null)) as {
+        error?: string;
+        code?: string;
+      } | null;
+      return {
+        published: false,
+        postedByBot: false,
+        error: errData?.error,
+        code: errData?.code,
+      };
+    }
     return (await res.json()) as {
       published: boolean;
       postedByBot: boolean;

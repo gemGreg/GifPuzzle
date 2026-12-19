@@ -47,6 +47,8 @@ interface GifItem {
 }
 
 const CHALLENGE_DURATION_MS = 24 * 60 * 60 * 1000;
+const MAX_ACTIVE_PER_USER_PER_CHANNEL = 2;
+const MAX_ACTIVE_PER_CHANNEL = 10;
 
 interface StoredPuzzle {
   id: string;
@@ -868,7 +870,7 @@ async function handleGetChannelPuzzles(
     const items = channelPuzzles
       .filter((p) => p.expiresAt === null || p.expiresAt > now)
       .sort((a, b) => b.createdAt - a.createdAt)
-      .slice(0, 8)
+      .slice(0, MAX_ACTIVE_PER_CHANNEL)
       .map(decorate);
 
     const endedItems = channelPuzzles
@@ -933,7 +935,7 @@ async function handleGetChannelPuzzles(
          AND COALESCE(p.is_closed, 0) = 0
          AND (p.expires_at IS NULL OR p.expires_at > ?)
        ORDER BY p.created_at DESC
-       LIMIT 8`
+       LIMIT 10`
     )
       .bind(channelId, now)
       .all<Record<string, unknown> & { id: string }>(),
@@ -1363,13 +1365,45 @@ async function handlePublishPuzzle(
   if (!user) {
     return jsonResponse({ error: 'Unauthorized.' }, 401);
   }
-  const expiresAt = Date.now() + CHALLENGE_DURATION_MS;
+  const now = Date.now();
+  const expiresAt = now + CHALLENGE_DURATION_MS;
 
   if (!env.DB) {
     const puzzle = memoryPuzzles.get(puzzleId);
     if (!puzzle) return jsonResponse({ error: 'Puzzle not found.' }, 404);
     if (puzzle.createdById !== user.id && !isLocalDevRequest(request)) {
       return jsonResponse({ error: 'Only the puzzle creator can open this challenge.' }, 403);
+    }
+    if (!puzzle.isPublished && puzzle.channelId) {
+      const activeInChannel = [...memoryPuzzles.values()].filter(
+        (p) =>
+          p.id !== puzzle.id &&
+          p.channelId === puzzle.channelId &&
+          p.isPublished &&
+          !p.isClosed &&
+          (p.expiresAt === null || p.expiresAt > now)
+      );
+      const userActiveCount = activeInChannel.filter(
+        (p) => p.createdById === puzzle.createdById
+      ).length;
+      if (userActiveCount >= MAX_ACTIVE_PER_USER_PER_CHANNEL) {
+        return jsonResponse(
+          {
+            error: `You already have ${MAX_ACTIVE_PER_USER_PER_CHANNEL} active challenges in this channel. End one to open another.`,
+            code: 'USER_LIMIT',
+          },
+          409
+        );
+      }
+      if (activeInChannel.length >= MAX_ACTIVE_PER_CHANNEL) {
+        return jsonResponse(
+          {
+            error: `This channel already has ${MAX_ACTIVE_PER_CHANNEL} active challenges. Wait for one to end.`,
+            code: 'CHANNEL_LIMIT',
+          },
+          409
+        );
+      }
     }
     puzzle.isPublished = true;
     puzzle.isClosed = false;
@@ -1399,6 +1433,44 @@ async function handlePublishPuzzle(
   }
   if (puzzle.createdById !== user.id && !isLocalDevRequest(request)) {
     return jsonResponse({ error: 'Only the puzzle creator can open this challenge.' }, 403);
+  }
+
+  if (!Boolean(puzzle.isPublished) && puzzle.channelId) {
+    const counts = (await env.DB.prepare(
+      `SELECT
+         COUNT(*) AS channelCount,
+         SUM(CASE WHEN created_by_id = ? THEN 1 ELSE 0 END) AS userCount
+       FROM puzzles
+       WHERE channel_id = ?
+         AND id != ?
+         AND is_published = 1
+         AND COALESCE(is_closed, 0) = 0
+         AND (expires_at IS NULL OR expires_at > ?)`
+    )
+      .bind(puzzle.createdById, puzzle.channelId, puzzle.id, now)
+      .first()) as { channelCount?: number; userCount?: number } | null;
+
+    const userActiveCount = Number(counts?.userCount ?? 0);
+    const channelActiveCount = Number(counts?.channelCount ?? 0);
+
+    if (userActiveCount >= MAX_ACTIVE_PER_USER_PER_CHANNEL) {
+      return jsonResponse(
+        {
+          error: `You already have ${MAX_ACTIVE_PER_USER_PER_CHANNEL} active challenges in this channel. End one to open another.`,
+          code: 'USER_LIMIT',
+        },
+        409
+      );
+    }
+    if (channelActiveCount >= MAX_ACTIVE_PER_CHANNEL) {
+      return jsonResponse(
+        {
+          error: `This channel already has ${MAX_ACTIVE_PER_CHANNEL} active challenges. Wait for one to end.`,
+          code: 'CHANNEL_LIMIT',
+        },
+        409
+      );
+    }
   }
 
   const finalExpiresAt = puzzle.expiresAt ?? expiresAt;
