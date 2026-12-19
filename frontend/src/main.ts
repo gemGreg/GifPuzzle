@@ -169,7 +169,11 @@ function createThumbElement(
   video.autoplay = true;
   video.loop = true;
   video.muted = true;
+  video.defaultMuted = true;
   video.playsInline = true;
+  video.disableRemotePlayback = true;
+  video.setAttribute('muted', '');
+  video.setAttribute('playsinline', '');
   video.preload = 'metadata';
   return video;
 }
@@ -217,7 +221,7 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
         <section>
           <h3 class="section-heading" id="gifSectionHeading">🎬 Start a New Puzzle</h3>
           <div class="gif-grid" id="gifGrid">
-            <div class="empty-state">Loading GIFs...</div>
+            <div class="empty-state">Search KLIPY above or tap Trending to pick a GIF.</div>
           </div>
           <div id="loadMoreWrap" style="display:none;text-align:center;margin-top:16px;">
             <button class="btn" id="loadMoreBtn" type="button">Load More GIFs</button>
@@ -345,6 +349,24 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
       window.clearTimeout(searchDebounceTimer);
     }
     const query = searchInput.value;
+    if (!query.trim()) {
+      searchDebounceTimer = null;
+      latestSearchId += 1;
+      if (searchAbortController) {
+        searchAbortController.abort();
+        searchAbortController = null;
+      }
+      currentQuery = '';
+      currentPage = 1;
+      const grid = document.getElementById('gifGrid');
+      if (grid) {
+        grid.innerHTML =
+          '<div class="empty-state">Search KLIPY above or tap Trending to pick a GIF.</div>';
+      }
+      loadMoreWrap.style.display = 'none';
+      gifSectionHeading.textContent = '🎬 Start a New Puzzle';
+      return;
+    }
     searchDebounceTimer = window.setTimeout(() => {
       searchDebounceTimer = null;
       void loadGifs(query);
@@ -357,7 +379,9 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
       window.clearTimeout(searchDebounceTimer);
       searchDebounceTimer = null;
     }
-    void loadGifs(searchInput.value);
+    const query = searchInput.value;
+    if (!query.trim()) return;
+    void loadGifs(query);
   });
 
   trendingBtn.addEventListener('click', () => {
@@ -369,7 +393,11 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     void loadGifs('');
   });
 
-  await Promise.all([loadChallenges(), loadGifs(initialQuery)]);
+  if (initialQuery.trim()) {
+    await Promise.all([loadChallenges(), loadGifs(initialQuery)]);
+  } else {
+    await loadChallenges();
+  }
 }
 
 function formatTimeLeft(expiresAt?: number | null): string {
@@ -507,7 +535,9 @@ function renderGameScreen(
   const alreadySolved = Boolean(existingScore);
 
   let ghostEnabled = false;
-  let soundEnabled = true;
+  const isMobile =
+    window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 768;
+  let soundEnabled = !isMobile;
 
   const targetPillHtml = topScore
     ? `<div class="stat-pill" title="Fastest solve on this GIF">🏆 ${formatTime(
@@ -534,7 +564,9 @@ function renderGameScreen(
 
         <div class="topbar-right">
           <button class="btn" id="ghostBtn" title="Show full GIF preview">Preview</button>
-          <button class="btn btn-active" id="soundBtn" title="Toggle snap sound">🔊</button>
+          <button class="btn ${soundEnabled ? 'btn-active' : ''}" id="soundBtn" title="Toggle snap sound">${
+            soundEnabled ? '🔊' : '🔇'
+          }</button>
         </div>
       </header>
 
@@ -648,6 +680,7 @@ function renderGameScreen(
       showToast(msg);
     },
   });
+  activeEngine.setSoundEnabled(soundEnabled);
 
   if (alreadySolved && existingScore) {
     const rank = scores.findIndex((s) => s.userId === currentUser.id) + 1;
@@ -973,6 +1006,16 @@ async function checkAndOpenPendingLaunch(): Promise<boolean> {
 }
 
 async function bootstrap(): Promise<void> {
+  // Tell mobile browsers (iOS 16.4+) to mix with background media (Twitch PiP, music) instead of pausing it
+  try {
+    const nav = navigator as Navigator & { audioSession?: { type: string } };
+    if (nav.audioSession) {
+      nav.audioSession.type = 'ambient';
+    }
+  } catch {
+    // Ignore unsupported browsers
+  }
+
   appEl.innerHTML = '<div class="empty-state">Connecting to Discord...</div>';
 
   try {

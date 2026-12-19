@@ -252,8 +252,12 @@ export class ClassicGifJigsaw {
     video.crossOrigin = 'anonymous';
     video.loop = true;
     video.muted = true;
+    video.defaultMuted = true;
     video.playsInline = true;
     video.autoplay = true;
+    video.disableRemotePlayback = true;
+    video.setAttribute('muted', '');
+    video.setAttribute('playsinline', '');
     video.preload = 'auto';
     video.src = this.mediaSrc;
     this.video = video;
