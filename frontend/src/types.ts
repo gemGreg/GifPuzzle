@@ -27,6 +27,7 @@ export interface PuzzleRecord {
   pieceCount?: number;
   seed: number;
   channelId?: string | null;
+  chatMessageId?: string | null;
   isClosed?: boolean | number;
   expiresAt?: number | null;
   createdById: string;
@@ -61,4 +62,5 @@ export interface SubmitScoreResponse {
   rank: number;
   scores: ScoreEntry[];
   expired?: boolean;
+  chatSynced?: boolean;
 }

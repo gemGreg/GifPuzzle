@@ -1,6 +1,7 @@
 import './styles.css';
 import {
   cancelPuzzle,
+  checkChannelBotStatus,
   consumePendingLaunch,
   createPuzzle,
   fetchChannelChallenges,
@@ -33,6 +34,7 @@ let currentUser: UserInfo = {
   isDiscord: false,
 };
 let currentChannelId: string | null = null;
+let currentChannelHasBot = false;
 let selectedPieceCount: 24 | 48 = 24;
 
 let activeEngine: ClassicGifJigsaw | null = null;
@@ -729,7 +731,8 @@ function renderGameScreen(
           result.rank,
           result.isPersonalBest,
           isJoinedChallenge,
-          Boolean(result.expired)
+          Boolean(result.expired),
+          Boolean(result.chatSynced)
         );
       }, 650);
     },
@@ -869,7 +872,8 @@ function showVictoryPanel(
   rank: number,
   isPersonalBest: boolean,
   isJoinedChallenge: boolean,
-  isExpired = false
+  isExpired = false,
+  chatSynced = false
 ): void {
   const stage = document.getElementById('boardStage');
   if (!stage) return;
@@ -927,6 +931,11 @@ function showVictoryPanel(
       : '<button class="btn btn-primary" id="victoryShareBtn" style="flex:1 1 100%;">🏆 Open Challenge in Chat</button>';
 
   const cardBtnClass = isJoinedChallenge || isExpired ? 'btn btn-primary' : 'btn';
+  const hasBot = Boolean(currentChannelHasBot || payload.puzzle.chatMessageId || chatSynced);
+  const shareCardBtnHtml = hasBot
+    ? ''
+    : `<button class="${cardBtnClass}" id="shareCardImgBtn" style="flex:1 1 100%;">🖼️ Share GIF Thumbnail + Ranking</button>`;
+
   const mySavedScore = scores.find((s) => s.userId === currentUser.id) ?? null;
   const keptBestPrefix =
     !isPersonalBest && mySavedScore && mySavedScore.timeMs < elapsedMs
@@ -953,7 +962,7 @@ function showVictoryPanel(
 
     <div class="modal-actions">
       ${openChallengeBtnHtml}
-      <button class="${cardBtnClass}" id="shareCardImgBtn" style="flex:1 1 100%;">🖼️ Share GIF Thumbnail + Ranking</button>
+      ${shareCardBtnHtml}
       <button class="btn" id="replayBtn" style="flex:1 1 100%;">Play again to improve score</button>
       <button class="btn" id="newGifBtn" style="flex:1 1 100%;">New GIF Challenge</button>
     </div>
@@ -969,6 +978,10 @@ function showVictoryPanel(
 
       const pub = await publishPuzzle(payload.puzzle.id);
       if (pub.published) {
+        if (pub.postedByBot) {
+          currentChannelHasBot = true;
+          panel.querySelector('#shareCardImgBtn')?.remove();
+        }
         victoryShareBtn.textContent = pub.postedByBot
           ? '✅ Challenge Opened in Chat'
           : '✅ Challenge Opened';
@@ -986,8 +999,10 @@ function showVictoryPanel(
     });
   }
 
-  panel.querySelector('#shareCardImgBtn')!.addEventListener('click', async () => {
-    const btn = panel.querySelector('#shareCardImgBtn') as HTMLButtonElement;
+  const shareCardBtn = panel.querySelector('#shareCardImgBtn') as HTMLButtonElement | null;
+  if (shareCardBtn) {
+    shareCardBtn.addEventListener('click', async () => {
+      const btn = shareCardBtn;
     btn.disabled = true;
     btn.textContent = 'Sharing results...';
     let latestScores = scores;
@@ -1029,7 +1044,8 @@ function showVictoryPanel(
           : 'Ranking & challenge link copied to clipboard!'
         : 'Could not share ranking on this device.'
     );
-  });
+    });
+  }
 
   panel.querySelector('#replayBtn')!.addEventListener('click', () => {
     renderGameScreen({ puzzle: payload.puzzle, scores }, isJoinedChallenge, true);
@@ -1079,6 +1095,9 @@ async function bootstrap(): Promise<void> {
     const { user, channelId, initialPuzzleId } = await initDiscord();
     currentUser = user;
     currentChannelId = channelId;
+    void checkChannelBotStatus(channelId).then((hasBot) => {
+      currentChannelHasBot = hasBot;
+    });
 
     if (initialPuzzleId) {
       const payload = await fetchPuzzle(initialPuzzleId);

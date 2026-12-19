@@ -939,6 +939,23 @@ async function handleGetChannelPuzzles(
   return jsonResponse({ items });
 }
 
+async function handleGetChannelBotStatus(env: Env, channelId: string): Promise<Response> {
+  const botToken = env.DISCORD_BOT_TOKEN?.trim();
+  const safeChannelId = channelId.trim();
+  if (!botToken || !safeChannelId || !/^\d{15,22}$/.test(safeChannelId)) {
+    return jsonResponse({ hasBot: false });
+  }
+  try {
+    const res = await fetch(`https://discord.com/api/v10/channels/${safeChannelId}`, {
+      method: 'GET',
+      headers: { Authorization: `Bot ${botToken}` },
+    });
+    return jsonResponse({ hasBot: res.ok });
+  } catch {
+    return jsonResponse({ hasBot: false });
+  }
+}
+
 async function handleGetPuzzle(env: Env, puzzleId: string): Promise<Response> {
   if (!env.DB) {
     const puzzle = memoryPuzzles.get(puzzleId);
@@ -1582,6 +1599,11 @@ export default {
 
       if (path === '/api/puzzles' && request.method === 'POST') {
         return await handleCreatePuzzle(request, env);
+      }
+
+      const channelBotMatch = path.match(/^\/api\/channels\/([a-zA-Z0-9_-]+)\/bot-status$/);
+      if (channelBotMatch && request.method === 'GET') {
+        return await handleGetChannelBotStatus(env, channelBotMatch[1]);
       }
 
       const channelMatch = path.match(/^\/api\/channels\/([a-zA-Z0-9_-]+)\/puzzles$/);

@@ -179,6 +179,20 @@ export async function fetchChannelChallenges(
   }
 }
 
+export async function checkChannelBotStatus(channelId: string | null): Promise<boolean> {
+  if (!channelId) return false;
+  try {
+    const res = await fetch(
+      `${getApiBase()}/channels/${encodeURIComponent(channelId)}/bot-status`
+    );
+    if (!res.ok) return false;
+    const data = (await res.json()) as { hasBot?: boolean };
+    return Boolean(data.hasBot);
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchPuzzle(puzzleId: string): Promise<PuzzlePayload | null> {
   try {
     const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}`);
