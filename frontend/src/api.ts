@@ -109,7 +109,6 @@ function createLocalPuzzle(
   const puzzle: PuzzleRecord = {
     id,
     klipyId: gif.id,
-    slug: gif.slug ?? null,
     title: gif.title,
     mediaUrl: gif.mediaUrl,
     previewUrl: gif.previewUrl,
@@ -143,7 +142,6 @@ export async function createPuzzle(
       headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
       body: JSON.stringify({
         klipyId: gif.id,
-        slug: gif.slug ?? null,
         title: gif.title,
         mediaUrl: gif.mediaUrl,
         previewUrl: gif.previewUrl,

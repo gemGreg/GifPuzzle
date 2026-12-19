@@ -1117,16 +1117,12 @@ function showVictoryPanel(
     }
 
     // No bot in channel: identical shareLink flow on both PC and mobile
-    const klipyPageUrl = payload.puzzle.slug
-      ? `https://klipy.com/gifs/${encodeURIComponent(payload.puzzle.slug)}`
-      : undefined;
     const linkRes = await sharePuzzleToChat({
       puzzleId: payload.puzzle.id,
       title: payload.puzzle.title,
       pieceCount: payload.puzzle.pieceCount,
       timeFormatted: formatted,
       scores: latestScores,
-      gifUrl: klipyPageUrl,
       currentUserId: currentUser.id,
     });
     btn.disabled = false;

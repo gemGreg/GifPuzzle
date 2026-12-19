@@ -7,7 +7,6 @@ export interface UserInfo {
 
 export interface GifItem {
   id: string;
-  slug?: string | null;
   title: string;
   mediaUrl: string;
   previewUrl: string;
@@ -19,7 +18,6 @@ export interface GifItem {
 export interface PuzzleRecord {
   id: string;
   klipyId: string;
-  slug?: string | null;
   title: string;
   mediaUrl: string;
   previewUrl: string;

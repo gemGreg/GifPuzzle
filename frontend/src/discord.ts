@@ -167,10 +167,6 @@ function buildChallengeMessage(options: {
     lines.push(`Can you solve this animated ${pcs}-piece GIF faster? Open to play!`);
   }
 
-  if (options.gifUrl && options.gifUrl.startsWith('https://')) {
-    lines.push(options.gifUrl);
-  }
-
   return lines.join('\n');
 }
 
