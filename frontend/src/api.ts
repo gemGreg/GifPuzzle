@@ -24,6 +24,13 @@ export function getPlayableMediaUrl(mediaUrl: string): string {
   return `${getApiBase()}/media?url=${encodeURIComponent(mediaUrl)}`;
 }
 
+function getPreferredGifQuality(): 'desktop' | 'mobile' {
+  if (typeof window === 'undefined') return 'mobile';
+  const isMobile =
+    window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 768;
+  return isMobile ? 'mobile' : 'desktop';
+}
+
 export async function fetchTrendingGifs(
   customerId: string,
   page = 1,
@@ -31,10 +38,11 @@ export async function fetchTrendingGifs(
 ): Promise<GifSearchResponse> {
   try {
     const locale = navigator.language?.slice(0, 2) || 'en';
+    const quality = getPreferredGifQuality();
     const res = await fetch(
       `${getApiBase()}/gifs/trending?per_page=20&page=${page}&customer_id=${encodeURIComponent(
         customerId
-      )}&locale=${encodeURIComponent(locale)}`,
+      )}&locale=${encodeURIComponent(locale)}&quality=${quality}`,
       { signal }
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -68,12 +76,13 @@ export async function searchKlipyGifs(
 
   try {
     const locale = navigator.language?.slice(0, 2) || 'en';
+    const quality = getPreferredGifQuality();
     const res = await fetch(
       `${getApiBase()}/gifs/search?q=${encodeURIComponent(
         trimmed
       )}&per_page=20&page=${page}&customer_id=${encodeURIComponent(
         customerId
-      )}&locale=${encodeURIComponent(locale)}`,
+      )}&locale=${encodeURIComponent(locale)}&quality=${quality}`,
       { signal }
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
