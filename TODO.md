@@ -8,6 +8,7 @@
 - [x] When you enter the game via the Solve this GIF link but the puzzle challange is actually finished, you can actually click improve the solve time. Hide this button if puccle challange is already closed. Cause currently you can improve the score but you will still not be able to update it in leaderboard.
 - [ ] After solving GIF, don't resize the final GIF that is displayed. Currently it is scrathed to fill the window. Show it in normal size, just like puzzle size. Some GIFs are glitching for some reason, flickering. Maybe it is due to resizing? Check it.
 - [ ] After I finish solving puzzle and Open challange, then Clicking to improve the score, I have another Open Challange button for some reason. The challange was opened at the first time.
+- [ ] I can see that after 3rd time solving the same challenge, Share results button sppears. Change the logic of this button to Do the same message like Open Challenge but of couse without opening new challenge again. All the messages now will look and work the same. Of course if this will be a new token it will probably have to create another czat message.
 
 ## Optional Pre-Launch Backlog
 - [ ] Configure Cloudflare Rate Limiting rules on `/api/*` endpoints
