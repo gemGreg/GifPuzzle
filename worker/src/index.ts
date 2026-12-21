@@ -360,7 +360,10 @@ function isAllowedKlipyMediaUrl(rawUrl: string): boolean {
   }
 }
 
-function normalizeKlipyItem(raw: KlipyGifRaw): GifItem | null {
+function normalizeKlipyItem(
+  raw: KlipyGifRaw,
+  quality: 'desktop' | 'mobile' = 'mobile'
+): GifItem | null {
   const file = raw.file;
   if (!file) return null;
 
@@ -372,14 +375,24 @@ function normalizeKlipyItem(raw: KlipyGifRaw): GifItem | null {
     file.md?.gif;
 
   const previewFormat =
-    file.sm?.webp ??
-    file.md?.webp ??
-    file.sm?.gif ??
-    file.xs?.webp ??
-    file.md?.gif ??
-    file.xs?.gif ??
-    file.xs?.mp4 ??
-    playFormat;
+    quality === 'desktop'
+      ? file.md?.webp ??
+        file.hd?.webp ??
+        file.md?.gif ??
+        file.sm?.webp ??
+        file.hd?.gif ??
+        file.sm?.gif ??
+        file.xs?.webp ??
+        file.xs?.gif ??
+        file.xs?.mp4 ??
+        playFormat
+      : file.sm?.webp ??
+        file.xs?.webp ??
+        file.sm?.gif ??
+        file.xs?.gif ??
+        file.md?.webp ??
+        file.xs?.mp4 ??
+        playFormat;
 
   const thumbFormat =
     file.sm?.gif ??
@@ -546,6 +559,8 @@ async function handleKlipyGifs(
   const perPage = Math.min(36, Math.max(8, Number(url.searchParams.get('per_page') ?? '20') || 20));
   const customerId = url.searchParams.get('customer_id')?.trim() || 'anon';
   const locale = url.searchParams.get('locale')?.trim();
+  const quality: 'desktop' | 'mobile' =
+    url.searchParams.get('quality') === 'desktop' ? 'desktop' : 'mobile';
 
   const endpoint =
     mode === 'search' && query.length > 0
@@ -584,7 +599,7 @@ async function handleKlipyGifs(
   );
 
   const items = rawList
-    .map(normalizeKlipyItem)
+    .map((item) => normalizeKlipyItem(item, quality))
     .filter((item): item is GifItem => item !== null);
 
   return jsonResponse({
@@ -2177,7 +2192,44 @@ async function verifyDiscordSignature(
   }
 }
 
-async function handleDiscordInteraction(request: Request, env: Env): Promise<Response> {
+async function refreshStaleEndedChallengeCard(
+  env: Env,
+  puzzleId: string,
+  actingUserId: string
+): Promise<void> {
+  try {
+    let puzzle: StoredPuzzle | null = null;
+    if (!env.DB) {
+      puzzle = memoryPuzzles.get(puzzleId) ?? null;
+    } else {
+      await ensureDbSchema(env.DB);
+      puzzle = await env.DB.prepare(
+        `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
+                preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
+                width, height, COALESCE(piece_count, 24) AS pieceCount, seed,
+                channel_id AS channelId, chat_message_id AS chatMessageId,
+                is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
+                created_by_id AS createdById, created_by_name AS createdByName,
+                created_at AS createdAt
+         FROM puzzles WHERE id = ?`
+      )
+        .bind(puzzleId)
+        .first<StoredPuzzle>();
+    }
+    if (puzzle && puzzle.chatMessageId && isChallengeEnded(puzzle)) {
+      const scores = await fetchScores(env, puzzleId);
+      await syncDiscordChannelScoreboard(env, puzzle, scores, actingUserId);
+    }
+  } catch {
+    // Best-effort background cleanup
+  }
+}
+
+async function handleDiscordInteraction(
+  request: Request,
+  env: Env,
+  ctx?: ExecutionContext
+): Promise<Response> {
   const publicKey = env.DISCORD_PUBLIC_KEY?.trim();
   if (!publicKey) {
     return jsonResponse({ error: 'DISCORD_PUBLIC_KEY is not configured.' }, 500);
@@ -2252,6 +2304,10 @@ async function handleDiscordInteraction(request: Request, env: Env): Promise<Res
         }
       } catch (err) {
         console.error('Failed to store pending launch:', err);
+      }
+
+      if (ctx?.waitUntil) {
+        ctx.waitUntil(refreshStaleEndedChallengeCard(env, puzzleId, userId));
       }
     }
 
@@ -2335,7 +2391,7 @@ export default {
       }
 
       if (path === '/api/interactions' && request.method === 'POST') {
-        return await handleDiscordInteraction(request, env);
+        return await handleDiscordInteraction(request, env, ctx);
       }
 
       if (path === '/api/pending-launch' && request.method === 'GET') {

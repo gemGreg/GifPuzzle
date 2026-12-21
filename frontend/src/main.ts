@@ -436,6 +436,12 @@ function formatTimeLeft(expiresAt?: number | null): string {
   return `${mins}m left`;
 }
 
+function isPuzzleChallengeEnded(puzzle: PuzzlePayload['puzzle']): boolean {
+  if (Boolean(puzzle.isClosed)) return true;
+  if (typeof puzzle.expiresAt === 'number' && puzzle.expiresAt <= Date.now()) return true;
+  return false;
+}
+
 function renderChallengeCard(
   ch: ChannelChallengeItem,
   demoUpdaters: Array<(t: number) => void>,
@@ -570,6 +576,11 @@ function renderChallengeCard(
     card.style.opacity = '0.6';
     const payload = await fetchPuzzle(ch.id);
     if (payload) {
+      if (isPuzzleChallengeEnded(payload.puzzle)) {
+        showToast('This challenge has already ended.');
+        void renderPickerScreen();
+        return;
+      }
       renderGameScreen(payload, true);
     } else {
       showToast('Could not load challenge.');
@@ -1061,7 +1072,11 @@ function showVictoryPanel(
     <div class="modal-actions">
       ${openChallengeBtnHtml}
       ${shareCardBtnHtml}
-      <button class="btn" id="replayBtn" style="flex:1 1 100%;">Play again to improve score</button>
+      ${
+        isExpired
+          ? ''
+          : '<button class="btn" id="replayBtn" style="flex:1 1 100%;">Play again to improve score</button>'
+      }
       <button class="btn" id="newGifBtn" style="flex:1 1 100%;">New GIF Challenge</button>
     </div>
   `;
@@ -1193,7 +1208,7 @@ function showVictoryPanel(
     });
   }
 
-  panel.querySelector('#replayBtn')!.addEventListener('click', () => {
+  panel.querySelector('#replayBtn')?.addEventListener('click', () => {
     renderGameScreen({ puzzle: payload.puzzle, scores }, isJoinedChallenge, true);
   });
 
@@ -1213,12 +1228,13 @@ async function checkAndOpenPendingLaunch(): Promise<boolean> {
     const pendingId = await consumePendingLaunch(currentUser.id);
     if (!pendingId) return false;
     const payload = await fetchPuzzle(pendingId);
-    if (payload) {
+    if (payload && !isPuzzleChallengeEnded(payload.puzzle)) {
       renderGameScreen(payload, true);
       return true;
     }
-    showToast('Shared puzzle not found — pick a GIF to start a new one!');
-    return false;
+    showToast('This challenge has already ended.');
+    await renderPickerScreen();
+    return true;
   } finally {
     checkingPendingLaunch = false;
   }
@@ -1247,10 +1263,14 @@ async function bootstrap(): Promise<void> {
 
     if (initialPuzzleId) {
       const payload = await fetchPuzzle(initialPuzzleId);
-      if (payload) {
+      if (payload && !isPuzzleChallengeEnded(payload.puzzle)) {
         renderGameScreen(payload, true);
       } else {
-        showToast('Shared puzzle not found — pick a GIF to start a new one!');
+        showToast(
+          payload
+            ? 'This challenge has already ended.'
+            : 'Shared puzzle not found — pick a GIF to start a new one!'
+        );
         await renderPickerScreen();
       }
     } else {
