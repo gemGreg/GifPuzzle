@@ -80,11 +80,28 @@ interface StoredScore {
   solvedAt: number;
 }
 
+interface StoredInteractionSession {
+  userId: string;
+  channelId: string;
+  interactionToken: string;
+  interactionType: number;
+  sourceMessageId: string | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
+interface StoredPuzzleWebhook {
+  webhookToken: string;
+  expiresAt: number;
+}
+
 // Lightweight in-memory fallback when D1 database binding (DB) is not attached yet
 const memoryPuzzles = new Map<string, StoredPuzzle>();
 const memoryScores = new Map<string, StoredScore[]>();
 const memoryPendingLaunches = new Map<string, { puzzleId: string; createdAt: number }>();
 const memoryStarts = new Map<string, number>();
+const memoryInteractionSessions = new Map<string, StoredInteractionSession>();
+const memoryPuzzleWebhooks = new Map<string, StoredPuzzleWebhook>();
 
 interface SessionUser {
   id: string;
@@ -262,6 +279,25 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
         user_id TEXT NOT NULL,
         started_at INTEGER NOT NULL,
         PRIMARY KEY (puzzle_id, user_id)
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS interaction_sessions (
+        user_id TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
+        interaction_token TEXT NOT NULL,
+        interaction_type INTEGER NOT NULL DEFAULT 2,
+        source_message_id TEXT,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, channel_id)
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS puzzle_webhooks (
+        puzzle_id TEXT PRIMARY KEY,
+        webhook_token TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
       )
     `),
   ]);
@@ -840,6 +876,8 @@ async function handleGetChannelPuzzles(
          WHERE COALESCE(is_closed, 0) = 1
             OR COALESCE(expires_at, created_at + ?) <= ?`
       ).bind(CHALLENGE_DURATION_MS, endedCutoff),
+      env.DB.prepare('DELETE FROM interaction_sessions WHERE expires_at <= ?').bind(now),
+      env.DB.prepare('DELETE FROM puzzle_webhooks WHERE expires_at <= ?').bind(now),
     ]);
   }
 
@@ -1021,21 +1059,438 @@ function isChallengeEnded(puzzle: StoredPuzzle): boolean {
   return false;
 }
 
+const SILENT_MESSAGE_FLAG = 1 << 12; // 4096 = SUPPRESS_NOTIFICATIONS (@silent)
+const INTERACTION_TOKEN_TTL_MS = (14 * 60 + 30) * 1000; // 14m30s safety margin inside Discord's 15m limit
+
+async function saveInteractionSession(
+  env: Env,
+  session: StoredInteractionSession
+): Promise<void> {
+  const keyChannel = session.channelId || 'any';
+  if (!env.DB) {
+    for (const [k, v] of memoryInteractionSessions.entries()) {
+      if (v.expiresAt <= session.createdAt) {
+        memoryInteractionSessions.delete(k);
+      }
+    }
+    memoryInteractionSessions.set(`${session.userId}:${keyChannel}`, {
+      ...session,
+      channelId: keyChannel,
+    });
+    return;
+  }
+
+  await ensureDbSchema(env.DB);
+  await env.DB.prepare(
+    `INSERT INTO interaction_sessions (
+       user_id, channel_id, interaction_token, interaction_type, source_message_id, created_at, expires_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, channel_id) DO UPDATE SET
+       interaction_token = excluded.interaction_token,
+       interaction_type = excluded.interaction_type,
+       source_message_id = excluded.source_message_id,
+       created_at = excluded.created_at,
+       expires_at = excluded.expires_at`
+  )
+    .bind(
+      session.userId,
+      keyChannel,
+      session.interactionToken,
+      session.interactionType,
+      session.sourceMessageId,
+      session.createdAt,
+      session.expiresAt
+    )
+    .run();
+}
+
+async function getInteractionSession(
+  env: Env,
+  userId: string,
+  channelId: string | null
+): Promise<StoredInteractionSession | null> {
+  const now = Date.now();
+  const safeChannel = channelId?.trim() || '';
+
+  if (!env.DB) {
+    if (safeChannel) {
+      const exact = memoryInteractionSessions.get(`${userId}:${safeChannel}`);
+      if (exact && exact.expiresAt > now) return exact;
+      return null;
+    }
+    let latest: StoredInteractionSession | null = null;
+    for (const v of memoryInteractionSessions.values()) {
+      if (v.userId === userId && v.expiresAt > now) {
+        if (!latest || v.createdAt > latest.createdAt) {
+          latest = v;
+        }
+      }
+    }
+    return latest;
+  }
+
+  await ensureDbSchema(env.DB);
+  if (safeChannel) {
+    const row = await env.DB.prepare(
+      `SELECT user_id AS userId, channel_id AS channelId, interaction_token AS interactionToken,
+              interaction_type AS interactionType, source_message_id AS sourceMessageId,
+              created_at AS createdAt, expires_at AS expiresAt
+       FROM interaction_sessions
+       WHERE user_id = ? AND channel_id = ? AND expires_at > ?
+       LIMIT 1`
+    )
+      .bind(userId, safeChannel, now)
+      .first<StoredInteractionSession>();
+    return row ?? null;
+  }
+
+  const fallbackRow = await env.DB.prepare(
+    `SELECT user_id AS userId, channel_id AS channelId, interaction_token AS interactionToken,
+            interaction_type AS interactionType, source_message_id AS sourceMessageId,
+            created_at AS createdAt, expires_at AS expiresAt
+     FROM interaction_sessions
+     WHERE user_id = ? AND expires_at > ?
+     ORDER BY created_at DESC
+     LIMIT 1`
+  )
+    .bind(userId, now)
+    .first<StoredInteractionSession>();
+  return fallbackRow ?? null;
+}
+
+async function savePuzzleWebhook(
+  env: Env,
+  puzzleId: string,
+  webhookToken: string,
+  expiresAt: number
+): Promise<void> {
+  if (!env.DB) {
+    memoryPuzzleWebhooks.set(puzzleId, { webhookToken, expiresAt });
+    return;
+  }
+  await ensureDbSchema(env.DB);
+  await env.DB.prepare(
+    `INSERT INTO puzzle_webhooks (puzzle_id, webhook_token, expires_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(puzzle_id) DO UPDATE SET
+       webhook_token = excluded.webhook_token,
+       expires_at = excluded.expires_at`
+  )
+    .bind(puzzleId, webhookToken, expiresAt)
+    .run();
+}
+
+async function getPuzzleWebhook(
+  env: Env,
+  puzzleId: string
+): Promise<StoredPuzzleWebhook | null> {
+  const now = Date.now();
+  if (!env.DB) {
+    const entry = memoryPuzzleWebhooks.get(puzzleId);
+    if (!entry || entry.expiresAt <= now) {
+      memoryPuzzleWebhooks.delete(puzzleId);
+      return null;
+    }
+    return entry;
+  }
+  await ensureDbSchema(env.DB);
+  const row = await env.DB.prepare(
+    `SELECT webhook_token AS webhookToken, expires_at AS expiresAt
+     FROM puzzle_webhooks
+     WHERE puzzle_id = ? AND expires_at > ?`
+  )
+    .bind(puzzleId, now)
+    .first<StoredPuzzleWebhook>();
+  return row ?? null;
+}
+
+interface EntryPointSyncStatus {
+  synced: boolean;
+  handler?: number;
+  integrationTypes?: number[] | null;
+  contexts?: number[] | null;
+}
+
+let lastEntryPointAttemptMs = 0;
+let lastEntryPointVerifiedMs = 0;
+let cachedEntryPointStatus: EntryPointSyncStatus | null = null;
+
 /**
- * Wordle-style live Discord scoreboard:
- * - If this puzzle already has a bot message in the channel, edits it in place (PATCH)
- *   to add/update the player's rank or mark it as ended.
- * - Otherwise posts a new embed (POST) with the GIF thumbnail and stores chat_message_id.
+ * Ensures the global PRIMARY_ENTRY_POINT command (type 4) uses handler: 1 (APP_HANDLER)
+ * instead of Discord's noisy default DISCORD_LAUNCH_ACTIVITY (2), so launching the Activity
+ * opens silently without auto-posting a system card to chat.
+ * Also enables USER_INSTALL + DM/Group DM contexts automatically when User Install is turned on
+ * in the Discord Developer Portal.
+ */
+async function ensureDiscordEntryPointCommand(env: Env): Promise<EntryPointSyncStatus> {
+  const now = Date.now();
+  if (cachedEntryPointStatus?.synced && now - lastEntryPointVerifiedMs < 30 * 60 * 1000) {
+    return cachedEntryPointStatus;
+  }
+  if (now - lastEntryPointAttemptMs < 60 * 1000) {
+    return cachedEntryPointStatus ?? { synced: false };
+  }
+  lastEntryPointAttemptMs = now;
+
+  const appId = env.DISCORD_CLIENT_ID?.trim();
+  if (!appId) {
+    return { synced: false };
+  }
+
+  let authHeader = '';
+  const botToken = env.DISCORD_BOT_TOKEN?.trim();
+  const clientSecret = env.DISCORD_CLIENT_SECRET?.trim();
+
+  if (botToken) {
+    authHeader = `Bot ${botToken}`;
+  } else if (clientSecret) {
+    try {
+      const credsRes = await fetch('https://discord.com/api/v10/oauth2/token', {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${btoa(`${appId}:${clientSecret}`)}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          grant_type: 'client_credentials',
+          scope: 'applications.commands.update',
+        }),
+      });
+      if (credsRes.ok) {
+        const creds = (await credsRes.json()) as { access_token?: string };
+        if (creds.access_token) {
+          authHeader = `Bearer ${creds.access_token}`;
+        }
+      }
+    } catch {
+      // Fall through
+    }
+  }
+
+  if (!authHeader) {
+    return { synced: false };
+  }
+
+  try {
+    // Check which installation contexts (0 = Guild Install, 1 = User Install) are enabled on the app
+    let appIntegrationTypes: number[] | null = null;
+    if (botToken) {
+      try {
+        const appRes = await fetch('https://discord.com/api/v10/applications/@me', {
+          headers: { Authorization: `Bot ${botToken}` },
+        });
+        if (appRes.ok) {
+          const appData = (await appRes.json()) as {
+            integration_types_config?: Record<string, unknown>;
+          };
+          if (appData?.integration_types_config) {
+            const types = Object.keys(appData.integration_types_config)
+              .map((k) => Number(k))
+              .filter((n) => n === 0 || n === 1);
+            if (types.length > 0) {
+              appIntegrationTypes = types;
+            }
+          }
+        }
+      } catch {
+        // Ignore and keep existing command contexts
+      }
+    }
+
+    const userInstallEnabled = Boolean(appIntegrationTypes && appIntegrationTypes.includes(1));
+
+    const cmdsRes = await fetch(
+      `https://discord.com/api/v10/applications/${encodeURIComponent(appId)}/commands`,
+      { headers: { Authorization: authHeader } }
+    );
+    if (!cmdsRes.ok) {
+      return { synced: false };
+    }
+
+    const commands = (await cmdsRes.json()) as Array<{
+      id: string;
+      name: string;
+      type?: number;
+      handler?: number;
+      integration_types?: number[];
+      contexts?: number[];
+    }>;
+
+    const entryCmd = commands.find((c) => c.type === 4);
+
+    if (entryCmd) {
+      const needsHandler = entryCmd.handler !== 1;
+      const hasUserInstall =
+        Array.isArray(entryCmd.integration_types) && entryCmd.integration_types.includes(1);
+      const hasAllContexts =
+        Array.isArray(entryCmd.contexts) &&
+        entryCmd.contexts.includes(0) &&
+        entryCmd.contexts.includes(2);
+      const needsContexts = userInstallEnabled && (!hasUserInstall || !hasAllContexts);
+
+      if (!needsHandler && !needsContexts) {
+        cachedEntryPointStatus = {
+          synced: true,
+          handler: entryCmd.handler,
+          integrationTypes: entryCmd.integration_types ?? null,
+          contexts: entryCmd.contexts ?? null,
+        };
+        lastEntryPointVerifiedMs = now;
+        return cachedEntryPointStatus;
+      }
+
+      const patchPayload: Record<string, unknown> = { handler: 1 };
+      if (userInstallEnabled && appIntegrationTypes) {
+        patchPayload.integration_types = appIntegrationTypes;
+        patchPayload.contexts = [0, 1, 2];
+      }
+
+      let patchRes = await fetch(
+        `https://discord.com/api/v10/applications/${encodeURIComponent(
+          appId
+        )}/commands/${encodeURIComponent(entryCmd.id)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: authHeader,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(patchPayload),
+        }
+      );
+
+      // Safe fallback: if Discord rejected context/integration_types changes, still enforce handler: 1
+      if (!patchRes.ok && Object.keys(patchPayload).length > 1) {
+        patchRes = await fetch(
+          `https://discord.com/api/v10/applications/${encodeURIComponent(
+            appId
+          )}/commands/${encodeURIComponent(entryCmd.id)}`,
+          {
+            method: 'PATCH',
+            headers: {
+              Authorization: authHeader,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ handler: 1 }),
+          }
+        );
+      }
+
+      if (patchRes.ok) {
+        const updated = (await patchRes.json()) as {
+          handler?: number;
+          integration_types?: number[];
+          contexts?: number[];
+        };
+        cachedEntryPointStatus = {
+          synced: updated.handler === 1,
+          handler: updated.handler,
+          integrationTypes: updated.integration_types ?? null,
+          contexts: updated.contexts ?? null,
+        };
+        if (cachedEntryPointStatus.synced) {
+          lastEntryPointVerifiedMs = now;
+        }
+        return cachedEntryPointStatus;
+      }
+      return { synced: false };
+    }
+
+    // No PRIMARY_ENTRY_POINT command exists yet — create one with APP_HANDLER (1)
+    const createPayload: Record<string, unknown> = {
+      name: 'launch',
+      description: 'Play animated GIF jigsaw puzzles!',
+      type: 4,
+      handler: 1,
+    };
+    if (userInstallEnabled && appIntegrationTypes) {
+      createPayload.integration_types = appIntegrationTypes;
+      createPayload.contexts = [0, 1, 2];
+    }
+
+    const createRes = await fetch(
+      `https://discord.com/api/v10/applications/${encodeURIComponent(appId)}/commands`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(createPayload),
+      }
+    );
+    if (createRes.ok) {
+      const created = (await createRes.json()) as {
+        handler?: number;
+        integration_types?: number[];
+        contexts?: number[];
+      };
+      cachedEntryPointStatus = {
+        synced: created.handler === 1,
+        handler: created.handler,
+        integrationTypes: created.integration_types ?? null,
+        contexts: created.contexts ?? null,
+      };
+      if (cachedEntryPointStatus.synced) {
+        lastEntryPointVerifiedMs = now;
+      }
+      return cachedEntryPointStatus;
+    }
+    return { synced: false };
+  } catch (err) {
+    console.error('Failed to sync Discord Entry Point command:', err);
+    return { synced: false };
+  }
+}
+
+interface ScoreboardSyncResult {
+  synced: boolean;
+  viaBot: boolean;
+}
+
+/**
+ * Wordle-style silent Discord scoreboard:
+ * - Nothing is posted when a user merely launches or plays a GIF.
+ * - When a creator clicks "Open Challenge in Chat", posts an @silent (SUPPRESS_NOTIFICATIONS = 4096)
+ *   embed with the GIF thumbnail, leaderboard, and "Solve This GIF" button:
+ *   1) Uses the Bot API when the bot is present in the channel (allowing 24h edits & reposts).
+ *   2) Automatically falls back to the player's 15-minute Interaction Webhook when the bot is NOT
+ *      installed in the server (User-Installed apps, Group DMs, or restricted channels).
+ * - Edits existing messages in place via Bot API, stored creator webhook token, or component token.
  */
 async function syncDiscordChannelScoreboard(
   env: Env,
   puzzle: StoredPuzzle,
-  scores: StoredScore[]
-): Promise<boolean> {
+  scores: StoredScore[],
+  actingUserId?: string | null
+): Promise<ScoreboardSyncResult> {
   const botToken = env.DISCORD_BOT_TOKEN?.trim();
-  const channelId = puzzle.channelId?.trim();
-  if (!botToken || !channelId || !/^\d{15,22}$/.test(channelId)) {
-    return false;
+  const appId = env.DISCORD_CLIENT_ID?.trim();
+  const session = actingUserId
+    ? await getInteractionSession(env, actingUserId, puzzle.channelId)
+    : null;
+
+  if (!puzzle.channelId && session?.channelId && session.channelId !== 'any') {
+    puzzle.channelId = session.channelId;
+    if (env.DB) {
+      await ensureDbSchema(env.DB);
+      await env.DB.prepare('UPDATE puzzles SET channel_id = ? WHERE id = ?')
+        .bind(puzzle.channelId, puzzle.id)
+        .run();
+    } else {
+      memoryPuzzles.set(puzzle.id, puzzle);
+    }
+  }
+
+  const channelId = puzzle.channelId?.trim() ?? '';
+  const hasValidChannelId = /^\d{15,22}$/.test(channelId);
+  const canTryBot =
+    Boolean(botToken) &&
+    hasValidChannelId &&
+    botStatusCache.get(channelId)?.hasBot !== false;
+
+  if (!canTryBot && !appId) {
+    return { synced: false, viaBot: false };
   }
 
   const ended = isChallengeEnded(puzzle);
@@ -1073,7 +1528,7 @@ async function syncDiscordChannelScoreboard(
     embed.thumbnail = { url: thumb };
   }
 
-  // Attach a clickable "Play This GIF" button while the challenge is active
+  // Attach a clickable "Solve This GIF" button while the challenge is active
   const components = ended
     ? []
     : [
@@ -1090,74 +1545,255 @@ async function syncDiscordChannelScoreboard(
         },
       ];
 
-  const payload = JSON.stringify({ embeds: [embed], components });
-  const headers = {
-    Authorization: `Bot ${botToken}`,
-    'Content-Type': 'application/json',
+  // SUPPRESS_NOTIFICATIONS (4096 = @silent) is set on POST creation; omitted on PATCH edits
+  const editBody = JSON.stringify({
+    embeds: [embed],
+    components,
+    allowed_mentions: { parse: [] },
+  });
+  const createBody = JSON.stringify({
+    embeds: [embed],
+    components,
+    flags: SILENT_MESSAGE_FLAG,
+    allowed_mentions: { parse: [] },
+  });
+
+  const rememberBotStatus = (hasBot: boolean) => {
+    if (!hasValidChannelId) return;
+    if (botStatusCache.size >= 500) {
+      botStatusCache.clear();
+    }
+    botStatusCache.set(channelId, { hasBot, expiresAt: Date.now() + 60 * 1000 });
   };
 
-  try {
-    // 1. If we already have a message in this channel, check if it's still near the bottom (< 10 newer msgs)
-    let shouldRepost = false;
-    if (puzzle.chatMessageId && !ended) {
+  const persistChatMessageId = async (messageId: string) => {
+    puzzle.chatMessageId = messageId;
+    if (env.DB) {
+      await env.DB.prepare('UPDATE puzzles SET chat_message_id = ? WHERE id = ?')
+        .bind(messageId, puzzle.id)
+        .run();
+    } else {
+      memoryPuzzles.set(puzzle.id, puzzle);
+    }
+  };
+
+  // CASE A: Challenge already has a Discord chat message — edit in place (or repost if buried & bot present)
+  if (puzzle.chatMessageId) {
+    if (canTryBot && botToken) {
       try {
-        const afterRes = await fetch(
-          `https://discord.com/api/v10/channels/${channelId}/messages?after=${puzzle.chatMessageId}&limit=10`,
-          { method: 'GET', headers: { Authorization: `Bot ${botToken}` } }
-        );
-        if (afterRes.ok) {
-          const newer = (await afterRes.json()) as unknown[];
-          if (Array.isArray(newer) && newer.length >= 10) {
-            shouldRepost = true;
+        let shouldRepost = false;
+        if (!ended) {
+          try {
+            const afterRes = await fetch(
+              `https://discord.com/api/v10/channels/${channelId}/messages?after=${puzzle.chatMessageId}&limit=10`,
+              { method: 'GET', headers: { Authorization: `Bot ${botToken}` } }
+            );
+            if (afterRes.ok) {
+              rememberBotStatus(true);
+              const newer = (await afterRes.json()) as unknown[];
+              if (Array.isArray(newer) && newer.length >= 10) {
+                shouldRepost = true;
+              }
+            }
+          } catch {
+            // Fall back to editing in place if Read Message History is unavailable
+          }
+        }
+
+        const botHeaders = {
+          Authorization: `Bot ${botToken}`,
+          'Content-Type': 'application/json',
+        };
+
+        if (!shouldRepost) {
+          const patchRes = await fetch(
+            `https://discord.com/api/v10/channels/${channelId}/messages/${puzzle.chatMessageId}`,
+            { method: 'PATCH', headers: botHeaders, body: editBody }
+          );
+          if (patchRes.ok) {
+            rememberBotStatus(true);
+            return { synced: true, viaBot: true };
+          }
+
+          if (patchRes.status === 404) {
+            const errJson = (await patchRes.json().catch(() => null)) as { code?: number } | null;
+            // 10008 = Unknown Message (bot IS in channel, old message was deleted) -> repost silently if active
+            if (errJson?.code === 10008 && !ended) {
+              const repostRes = await fetch(
+                `https://discord.com/api/v10/channels/${channelId}/messages`,
+                { method: 'POST', headers: botHeaders, body: createBody }
+              );
+              if (repostRes.ok) {
+                rememberBotStatus(true);
+                const posted = (await repostRes.json()) as { id?: string };
+                if (posted.id) {
+                  await persistChatMessageId(posted.id);
+                }
+                return { synced: true, viaBot: true };
+              }
+            } else {
+              // 10003 = Unknown Channel (bot not installed in server)
+              rememberBotStatus(false);
+            }
+          } else if (patchRes.status === 403 || patchRes.status === 401) {
+            rememberBotStatus(false);
+          }
+        } else {
+          // >= 10 newer messages in a bot-enabled channel: disable button on old message & repost @silent at bottom
+          fetch(
+            `https://discord.com/api/v10/channels/${channelId}/messages/${puzzle.chatMessageId}`,
+            { method: 'PATCH', headers: botHeaders, body: JSON.stringify({ components: [] }) }
+          ).catch(() => {});
+
+          const postRes = await fetch(
+            `https://discord.com/api/v10/channels/${channelId}/messages`,
+            { method: 'POST', headers: botHeaders, body: createBody }
+          );
+          if (postRes.ok) {
+            rememberBotStatus(true);
+            const posted = (await postRes.json()) as { id?: string };
+            if (posted.id) {
+              await persistChatMessageId(posted.id);
+            }
+            return { synced: true, viaBot: true };
           }
         }
       } catch {
-        // Fall back to editing in place if Read Message History is unavailable
+        // Fall through to Interaction Webhook edit paths
       }
     }
 
-    if (puzzle.chatMessageId && !shouldRepost) {
-      const patchRes = await fetch(
-        `https://discord.com/api/v10/channels/${channelId}/messages/${puzzle.chatMessageId}`,
-        { method: 'PATCH', headers, body: payload }
-      );
-      if (patchRes.ok) {
-        return true;
+    // Bot not in server/channel — edit via stored creator webhook token or active component token
+    if (appId) {
+      const jsonHeaders = { 'Content-Type': 'application/json' };
+      const existingMsgId = puzzle.chatMessageId;
+
+      try {
+        const pw = await getPuzzleWebhook(env, puzzle.id);
+        if (pw) {
+          const whPatch = await fetch(
+            `https://discord.com/api/v10/webhooks/${encodeURIComponent(
+              appId
+            )}/${encodeURIComponent(pw.webhookToken)}/messages/${encodeURIComponent(
+              existingMsgId
+            )}`,
+            { method: 'PATCH', headers: jsonHeaders, body: editBody }
+          );
+          if (whPatch.ok) {
+            return { synced: true, viaBot: false };
+          }
+        }
+      } catch {
+        // Fall through to acting player's session token
+      }
+
+      if (session && session.expiresAt > Date.now()) {
+        try {
+          const directPatch = await fetch(
+            `https://discord.com/api/v10/webhooks/${encodeURIComponent(
+              appId
+            )}/${encodeURIComponent(session.interactionToken)}/messages/${encodeURIComponent(
+              existingMsgId
+            )}`,
+            { method: 'PATCH', headers: jsonHeaders, body: editBody }
+          );
+          if (directPatch.ok) {
+            await savePuzzleWebhook(
+              env,
+              puzzle.id,
+              session.interactionToken,
+              session.expiresAt
+            );
+            return { synced: true, viaBot: false };
+          }
+
+          if (session.interactionType === 3 && session.sourceMessageId === existingMsgId) {
+            const origPatch = await fetch(
+              `https://discord.com/api/v10/webhooks/${encodeURIComponent(
+                appId
+              )}/${encodeURIComponent(session.interactionToken)}/messages/@original`,
+              { method: 'PATCH', headers: jsonHeaders, body: editBody }
+            );
+            if (origPatch.ok) {
+              return { synced: true, viaBot: false };
+            }
+          }
+        } catch {
+          // Ignore webhook errors
+        }
       }
     }
 
-    // If reposting at the bottom, remove the button from the older buried message
-    if (puzzle.chatMessageId && shouldRepost) {
-      fetch(
-        `https://discord.com/api/v10/channels/${channelId}/messages/${puzzle.chatMessageId}`,
-        { method: 'PATCH', headers, body: JSON.stringify({ components: [] }) }
-      ).catch(() => {});
-    }
-
-    // 2. Post a fresh scoreboard message at the bottom and save its message ID
-    const postRes = await fetch(
-      `https://discord.com/api/v10/channels/${channelId}/messages`,
-      { method: 'POST', headers, body: payload }
-    );
-    if (!postRes.ok) {
-      return false;
-    }
-
-    const posted = (await postRes.json()) as { id?: string };
-    if (posted.id) {
-      puzzle.chatMessageId = posted.id;
-      if (env.DB) {
-        await env.DB.prepare('UPDATE puzzles SET chat_message_id = ? WHERE id = ?')
-          .bind(posted.id, puzzle.id)
-          .run();
-      } else {
-        memoryPuzzles.set(puzzle.id, puzzle);
-      }
-    }
-    return true;
-  } catch {
-    return false;
+    return { synced: false, viaBot: false };
   }
+
+  // CASE B: First-time post when creator clicks "Open Challenge in Chat" (!puzzle.chatMessageId)
+  if (ended) {
+    return { synced: false, viaBot: false };
+  }
+
+  // 1. Try Bot API first (silent message via flags: 4096)
+  if (canTryBot && botToken) {
+    try {
+      const postRes = await fetch(
+        `https://discord.com/api/v10/channels/${channelId}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bot ${botToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: createBody,
+        }
+      );
+      if (postRes.ok) {
+        rememberBotStatus(true);
+        const posted = (await postRes.json()) as { id?: string };
+        if (posted.id) {
+          await persistChatMessageId(posted.id);
+        }
+        return { synced: true, viaBot: true };
+      }
+      if (postRes.status === 403 || postRes.status === 404 || postRes.status === 401) {
+        rememberBotStatus(false);
+      }
+    } catch {
+      // Fall through to Interaction Followup Webhook
+    }
+  }
+
+  // 2. Fallback: Interaction Followup Webhook (works WITHOUT a bot in the server / User-Installed apps!)
+  if (appId && session && session.expiresAt > Date.now()) {
+    try {
+      const whPost = await fetch(
+        `https://discord.com/api/v10/webhooks/${encodeURIComponent(
+          appId
+        )}/${encodeURIComponent(session.interactionToken)}?wait=true`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: createBody,
+        }
+      );
+      if (whPost.ok) {
+        const posted = (await whPost.json().catch(() => null)) as { id?: string } | null;
+        if (posted?.id) {
+          await persistChatMessageId(posted.id);
+          await savePuzzleWebhook(
+            env,
+            puzzle.id,
+            session.interactionToken,
+            session.expiresAt
+          );
+        }
+        return { synced: true, viaBot: false };
+      }
+    } catch {
+      // Ignore webhook errors
+    }
+  }
+
+  return { synced: false, viaBot: false };
 }
 
 async function handleSubmitScore(
@@ -1233,11 +1869,11 @@ async function handleSubmitScore(
     const scores = await fetchScores(env, puzzleId);
     const rank = scores.findIndex((s) => s.userId === user.id) + 1;
     // Only update/repost Discord chat when a player sets a new or improved score on a published Challenge
-    const chatSynced =
+    const syncRes =
       isPersonalBest && (puzzle.isPublished || Boolean(puzzle.chatMessageId))
-        ? await syncDiscordChannelScoreboard(env, puzzle, scores)
-        : false;
-    return jsonResponse({ isPersonalBest, rank, scores, chatSynced });
+        ? await syncDiscordChannelScoreboard(env, puzzle, scores, user.id)
+        : { synced: false, viaBot: false };
+    return jsonResponse({ isPersonalBest, rank, scores, chatSynced: syncRes.synced });
   }
 
   await ensureDbSchema(env.DB);
@@ -1293,12 +1929,12 @@ async function handleSubmitScore(
   const scores = await fetchScores(env, puzzleId);
   const rank = scores.findIndex((s) => s.userId === user.id) + 1;
   // Only update/repost Discord chat when a player sets a new or improved score on a published Challenge
-  const chatSynced =
+  const syncRes =
     isPersonalBest && (Boolean(puzzle.isPublished) || Boolean(puzzle.chatMessageId))
-      ? await syncDiscordChannelScoreboard(env, puzzle, scores)
-      : false;
+      ? await syncDiscordChannelScoreboard(env, puzzle, scores, user.id)
+      : { synced: false, viaBot: false };
 
-  return jsonResponse({ isPersonalBest, rank, scores, chatSynced });
+  return jsonResponse({ isPersonalBest, rank, scores, chatSynced: syncRes.synced });
 }
 
 async function handlePublishPuzzle(
@@ -1355,8 +1991,13 @@ async function handlePublishPuzzle(
     puzzle.expiresAt = puzzle.expiresAt ?? expiresAt;
     memoryPuzzles.set(puzzleId, puzzle);
     const scores = await fetchScores(env, puzzleId);
-    const postedByBot = await syncDiscordChannelScoreboard(env, puzzle, scores);
-    return jsonResponse({ published: true, postedByBot, expiresAt: puzzle.expiresAt });
+    const syncRes = await syncDiscordChannelScoreboard(env, puzzle, scores, user.id);
+    return jsonResponse({
+      published: true,
+      postedByBot: syncRes.synced,
+      viaBot: syncRes.viaBot,
+      expiresAt: puzzle.expiresAt,
+    });
   }
 
   await ensureDbSchema(env.DB);
@@ -1429,8 +2070,13 @@ async function handlePublishPuzzle(
   puzzle.expiresAt = finalExpiresAt;
 
   const scores = await fetchScores(env, puzzleId);
-  const postedByBot = await syncDiscordChannelScoreboard(env, puzzle, scores);
-  return jsonResponse({ published: true, postedByBot, expiresAt: finalExpiresAt });
+  const syncRes = await syncDiscordChannelScoreboard(env, puzzle, scores, user.id);
+  return jsonResponse({
+    published: true,
+    postedByBot: syncRes.synced,
+    viaBot: syncRes.viaBot,
+    expiresAt: finalExpiresAt,
+  });
 }
 
 async function handleCancelPuzzle(
@@ -1453,10 +2099,11 @@ async function handleCancelPuzzle(
     puzzle.isClosed = true;
     const scores = await fetchScores(env, puzzleId);
     if (puzzle.chatMessageId) {
-      await syncDiscordChannelScoreboard(env, puzzle, scores);
+      await syncDiscordChannelScoreboard(env, puzzle, scores, user.id);
     }
     memoryPuzzles.delete(puzzleId);
     memoryScores.delete(puzzleId);
+    memoryPuzzleWebhooks.delete(puzzleId);
     return jsonResponse({ closed: true, deleted: true });
   }
 
@@ -1484,12 +2131,13 @@ async function handleCancelPuzzle(
   puzzle.isClosed = true;
   if (puzzle.chatMessageId) {
     const scores = await fetchScores(env, puzzleId);
-    await syncDiscordChannelScoreboard(env, puzzle, scores);
+    await syncDiscordChannelScoreboard(env, puzzle, scores, user.id);
   }
 
   await env.DB.batch([
     env.DB.prepare('DELETE FROM scores WHERE puzzle_id = ?').bind(puzzleId),
     env.DB.prepare('DELETE FROM puzzle_starts WHERE puzzle_id = ?').bind(puzzleId),
+    env.DB.prepare('DELETE FROM puzzle_webhooks WHERE puzzle_id = ?').bind(puzzleId),
     env.DB.prepare('DELETE FROM puzzles WHERE id = ?').bind(puzzleId),
   ]);
 
@@ -1543,10 +2191,12 @@ async function handleDiscordInteraction(request: Request, env: Env): Promise<Res
 
   const interaction = JSON.parse(rawBody) as {
     type?: number;
+    token?: string;
     channel_id?: string;
+    message?: { id?: string };
     member?: { user?: { id?: string } };
     user?: { id?: string };
-    data?: { custom_id?: string };
+    data?: { type?: number; name?: string; custom_id?: string };
   };
 
   // Type 1: PING (Discord endpoint verification)
@@ -1554,35 +2204,62 @@ async function handleDiscordInteraction(request: Request, env: Env): Promise<Res
     return jsonResponse({ type: 1 });
   }
 
-  // Type 3: MESSAGE_COMPONENT ("Play This GIF" button click)
+  const userId = interaction.member?.user?.id ?? interaction.user?.id ?? '';
+  const channelId = interaction.channel_id ?? '';
+  const interactionToken = interaction.token?.trim() ?? '';
+  const sourceMessageId = interaction.message?.id?.trim() || null;
+
+  // Store the 15-minute interaction token so the app can silently post/edit a challenge card later
+  // even on servers or DMs where the bot user is not installed (User-Installed APP_HANDLER flow)
+  if (userId && interactionToken) {
+    const now = Date.now();
+    try {
+      await saveInteractionSession(env, {
+        userId,
+        channelId: channelId || 'any',
+        interactionToken,
+        interactionType: Number(interaction.type) || 2,
+        sourceMessageId,
+        createdAt: now,
+        expiresAt: now + INTERACTION_TOKEN_TTL_MS,
+      });
+    } catch (err) {
+      console.error('Failed to save interaction session:', err);
+    }
+  }
+
+  // Type 3: MESSAGE_COMPONENT ("Solve This GIF" button click)
   if (interaction.type === 3 && interaction.data?.custom_id?.startsWith('play_puzzle:')) {
     const puzzleId = interaction.data.custom_id.slice('play_puzzle:'.length);
-    const userId = interaction.member?.user?.id ?? interaction.user?.id ?? '';
-    const channelId = interaction.channel_id ?? '';
 
     if (puzzleId && userId) {
       const now = Date.now();
       const chKey = channelId || 'any';
-      if (env.DB) {
-        await ensureDbSchema(env.DB);
-        await env.DB.prepare('DELETE FROM pending_launches WHERE user_id = ?')
-          .bind(userId)
-          .run();
-        await env.DB.prepare(
-          `INSERT INTO pending_launches (user_id, channel_id, puzzle_id, created_at)
-           VALUES (?, ?, ?, ?)`
-        )
-          .bind(userId, chKey, puzzleId, now)
-          .run();
-      } else {
-        memoryPendingLaunches.set(userId, { puzzleId, createdAt: now });
+      try {
+        if (env.DB) {
+          await ensureDbSchema(env.DB);
+          await env.DB.prepare('DELETE FROM pending_launches WHERE user_id = ?')
+            .bind(userId)
+            .run();
+          await env.DB.prepare(
+            `INSERT INTO pending_launches (user_id, channel_id, puzzle_id, created_at)
+             VALUES (?, ?, ?, ?)`
+          )
+            .bind(userId, chKey, puzzleId, now)
+            .run();
+        } else {
+          memoryPendingLaunches.set(userId, { puzzleId, createdAt: now });
+        }
+      } catch (err) {
+        console.error('Failed to store pending launch:', err);
       }
     }
 
-    // Type 12: LAUNCH_ACTIVITY — directly launches GIF Puzzle inside Discord!
+    // Type 12: LAUNCH_ACTIVITY — silently opens GIF Puzzle inside Discord without spamming chat!
     return jsonResponse({ type: 12 });
   }
 
+  // Type 2 (PRIMARY_ENTRY_POINT / slash command) -> Type 12: silent LAUNCH_ACTIVITY!
   return jsonResponse({ type: 12 });
 }
 
@@ -1632,7 +2309,7 @@ async function handleConsumePendingLaunch(request: Request, env: Env): Promise<R
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -1650,6 +2327,10 @@ export default {
 
     try {
       if (path === '/api/health' && request.method === 'GET') {
+        if (url.searchParams.get('sync') === '1') {
+          const entryPoint = await ensureDiscordEntryPointCommand(env);
+          return jsonResponse({ ok: true, hasDb: Boolean(env.DB), entryPoint });
+        }
         return jsonResponse({ ok: true, hasDb: Boolean(env.DB) });
       }
 
@@ -1662,6 +2343,10 @@ export default {
       }
 
       if (path === '/api/token' && request.method === 'POST') {
+        const bgSync = ensureDiscordEntryPointCommand(env).catch(() => {});
+        if (ctx?.waitUntil) {
+          ctx.waitUntil(bgSync);
+        }
         return await handleDiscordToken(request, env);
       }
 

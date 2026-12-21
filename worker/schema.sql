@@ -53,3 +53,21 @@ CREATE TABLE IF NOT EXISTS puzzle_starts (
   started_at INTEGER NOT NULL,
   PRIMARY KEY (puzzle_id, user_id)
 );
+
+CREATE TABLE IF NOT EXISTS interaction_sessions (
+  user_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  interaction_token TEXT NOT NULL,
+  interaction_type INTEGER NOT NULL DEFAULT 2,
+  source_message_id TEXT,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, channel_id)
+);
+
+CREATE TABLE IF NOT EXISTS puzzle_webhooks (
+  puzzle_id TEXT PRIMARY KEY,
+  webhook_token TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+

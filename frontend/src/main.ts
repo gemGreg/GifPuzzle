@@ -1022,13 +1022,15 @@ function showVictoryPanel(
   }
 
   const cardBtnClass = isJoinedChallenge || isExpired ? 'btn btn-primary' : 'btn';
-  const hasBot = Boolean(currentChannelHasBot || payload.puzzle.chatMessageId || chatSynced);
+  const chatAutoSynced = isPersonalBest
+    ? Boolean(currentChannelHasBot || chatSynced)
+    : Boolean(currentChannelHasBot || payload.puzzle.chatMessageId || chatSynced);
   const isChallengeOpen = Boolean(
     isJoinedChallenge || payload.puzzle.isPublished || payload.puzzle.chatMessageId
   );
   const shareBtnStyle =
-    !hasBot && isChallengeOpen ? 'flex:1 1 100%;' : 'flex:1 1 100%;display:none;';
-  const shareCardBtnHtml = hasBot
+    !chatAutoSynced && isChallengeOpen ? 'flex:1 1 100%;' : 'flex:1 1 100%;display:none;';
+  const shareCardBtnHtml = chatAutoSynced
     ? ''
     : `<button class="${cardBtnClass}" id="shareCardImgBtn" style="${shareBtnStyle}">🖼️ Share GIF Thumbnail + Ranking</button>`;
 
@@ -1080,7 +1082,9 @@ function showVictoryPanel(
         }
         payload.puzzle.isPublished = true;
         if (pub.postedByBot) {
-          currentChannelHasBot = true;
+          if (pub.viaBot) {
+            currentChannelHasBot = true;
+          }
           panel.querySelector('#shareCardImgBtn')?.remove();
         } else if (!currentChannelHasBot) {
           const shareBtn = panel.querySelector('#shareCardImgBtn') as HTMLButtonElement | null;

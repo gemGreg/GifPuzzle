@@ -7,9 +7,10 @@ A classic **24-piece** or **48-piece** animated GIF jigsaw puzzle built as a **D
 - **Live synchronized animation:** Slices the playing MP4/WebM loop at 60 FPS on HTML5 Canvas with high-DPI touch & mouse dragging and classic free-form group snapping.
 - **3–2–1–GO countdown:** Full-screen countdown before pieces unlock and the timer starts.
 - **Klipy live GIF search:** Search-as-you-type with relevance filtering, pagination, and a 2-column mobile grid.
-- **24-hour Channel Challenges & Wordle-style Bot Scoreboard:**
-  - Opening a challenge posts a single embed with the animated GIF thumbnail, Top 5 leaderboard, and a clickable **🧩 Solve This GIF** button (`LAUNCH_ACTIVITY`).
-  - When new players solve or improve their score, the bot edits the existing chat message in place (or reposts at the bottom if ≥10 newer messages have appeared).
+- **24-hour Channel Challenges & Wordle-style Silent Scoreboard:**
+  - **Silent launch (`APP_HANDLER`):** Opening GIF Puzzle launches the Activity silently (`LAUNCH_ACTIVITY`, callback type `12`) without spamming chat.
+  - **On-demand `@silent` challenge card:** Nothing is posted to chat until a player solves a GIF and clicks **🏆 Open Challenge in Chat**, which posts a single `@silent` (`SUPPRESS_NOTIFICATIONS`) embed with the animated GIF thumbnail, Top 5 leaderboard, and a clickable **🧩 Solve This GIF** button — working both with the Bot installed and in User-Installed servers/DMs via 15-minute Interaction Webhooks.
+  - When new players solve or improve their score, the scoreboard message updates in place (or reposts `@silent` at the bottom if ≥10 newer messages have appeared in bot-enabled channels).
   - Returning players jump straight to their completed GIF + ranking with a **Play again to improve score** button.
   - Challenge authors can end their own challenge early (with a confirmation dialog).
 - **Security:** HMAC-SHA256 signed Discord session tokens, Ed25519 signature verification on Discord interactions, server-side solve-time verification, and strict Klipy CDN allowlist on the media proxy.
@@ -48,4 +49,7 @@ GifPuzzle/
    - **Activities → Settings:** Enable Activities (Web, iOS, Android).
    - **Activities → URL Mappings:** Map `/` → `<your-worker>.workers.dev` (without `https://`).
    - **OAuth2 → Redirects:** Add `https://127.0.0.1`.
-   - **Installation → Guild Install:** Scopes `applications.commands` + `bot`; Permissions `Send Messages`, `Embed Links`, `Read Message History`.
+   - **Installation:**
+     - Check **User Install** (scope `applications.commands`) so players can launch GIF Puzzle silently and post `@silent` challenges even in servers/DMs without the bot installed.
+     - Check **Guild Install** (scopes `applications.commands` + `bot`; Permissions `Send Messages`, `Embed Links`, `Read Message History`) for 24-hour persistent scoreboard edits.
+   - **Entry Point Sync:** Automatically switches the global `PRIMARY_ENTRY_POINT` command to `APP_HANDLER` (`handler: 1`) on first login, or immediately by visiting `https://<your-worker>.workers.dev/api/health?sync=1`.

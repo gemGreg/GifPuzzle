@@ -245,6 +245,7 @@ export async function publishPuzzle(
 ): Promise<{
   published: boolean;
   postedByBot: boolean;
+  viaBot?: boolean;
   expiresAt?: number | null;
   error?: string;
   code?: string;
@@ -269,6 +270,7 @@ export async function publishPuzzle(
     return (await res.json()) as {
       published: boolean;
       postedByBot: boolean;
+      viaBot?: boolean;
       expiresAt?: number | null;
     };
   } catch {
