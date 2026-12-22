@@ -3161,6 +3161,89 @@ export async function extractGifFromDiscordMessage(
   return null;
 }
 
+function normalizeMediaKey(rawUrl?: string | null): string {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const path = parsed.pathname;
+    if (
+      (host === 'cdn.discordapp.com' || host === 'media.discordapp.net') &&
+      (path.startsWith('/attachments/') || path.startsWith('/ephemeral-attachments/'))
+    ) {
+      return `discord-att:${path.toLowerCase()}`;
+    }
+    if (host === 'media.discordapp.net' && path.startsWith('/stickers/')) {
+      return `discord-stk:${path.toLowerCase()}`;
+    }
+    return `${host}${path}${parsed.search}`;
+  } catch {
+    return rawUrl.trim();
+  }
+}
+
+async function findActiveChallengeByMediaUrl(
+  env: Env,
+  channelId: string,
+  gif: GifItem
+): Promise<string | null> {
+  const safeChannel = channelId.trim();
+  if (!safeChannel) return null;
+
+  const targetKeys = new Set(
+    [gif.mediaUrl, gif.previewUrl].map((u) => normalizeMediaKey(u)).filter(Boolean)
+  );
+  if (targetKeys.size === 0) return null;
+
+  const now = Date.now();
+
+  if (!env.DB) {
+    const active = [...memoryPuzzles.values()]
+      .filter(
+        (p) =>
+          p.channelId === safeChannel &&
+          p.isPublished &&
+          !p.isClosed &&
+          (p.expiresAt === null || p.expiresAt > now)
+      )
+      .sort((a, b) => b.createdAt - a.createdAt);
+
+    for (const p of active) {
+      if (
+        targetKeys.has(normalizeMediaKey(p.mediaUrl)) ||
+        targetKeys.has(normalizeMediaKey(p.previewUrl))
+      ) {
+        return p.id;
+      }
+    }
+    return null;
+  }
+
+  await ensureDbSchema(env.DB);
+  const res = await env.DB.prepare(
+    `SELECT id, media_url AS mediaUrl, preview_url AS previewUrl
+     FROM puzzles
+     WHERE channel_id = ?
+       AND is_published = 1
+       AND COALESCE(is_closed, 0) = 0
+       AND (expires_at IS NULL OR expires_at > ?)
+     ORDER BY created_at DESC
+     LIMIT 12`
+  )
+    .bind(safeChannel, now)
+    .all<{ id: string; mediaUrl: string; previewUrl: string }>();
+
+  for (const row of res.results ?? []) {
+    if (
+      targetKeys.has(normalizeMediaKey(row.mediaUrl)) ||
+      targetKeys.has(normalizeMediaKey(row.previewUrl))
+    ) {
+      return row.id;
+    }
+  }
+  return null;
+}
+
 async function handleDiscordInteraction(
   request: Request,
   env: Env,
@@ -3245,6 +3328,17 @@ async function handleDiscordInteraction(
       }
     }
 
+    // If an active challenge for this exact image/GIF already exists in the channel,
+    // join that challenge instead of creating a duplicate!
+    let existingChallengeId: string | null = null;
+    if (channelId) {
+      try {
+        existingChallengeId = await findActiveChallengeByMediaUrl(env, channelId, extractedGif);
+      } catch (err) {
+        console.error('Failed to check existing channel challenge:', err);
+      }
+    }
+
     if (userId) {
       const now = Date.now();
       const chKey = channelId || 'any';
@@ -3258,12 +3352,18 @@ async function handleDiscordInteraction(
             `INSERT INTO pending_launches (user_id, channel_id, puzzle_id, gif_json, created_at)
              VALUES (?, ?, ?, ?, ?)`
           )
-            .bind(userId, chKey, '', JSON.stringify(extractedGif), now)
+            .bind(
+              userId,
+              chKey,
+              existingChallengeId ?? '',
+              existingChallengeId ? null : JSON.stringify(extractedGif),
+              now
+            )
             .run();
         } else {
           memoryPendingLaunches.set(userId, {
-            puzzleId: null,
-            customGif: extractedGif,
+            puzzleId: existingChallengeId,
+            customGif: existingChallengeId ? null : extractedGif,
             createdAt: now,
           });
         }
@@ -3272,7 +3372,7 @@ async function handleDiscordInteraction(
       }
     }
 
-    // Type 12: LAUNCH_ACTIVITY — opens GIF Puzzle directly on the custom GIF preview screen!
+    // Type 12: LAUNCH_ACTIVITY — opens existing challenge or custom preview screen!
     return jsonResponse({ type: 12 });
   }
 
