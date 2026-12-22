@@ -561,14 +561,13 @@ function renderChallengeCard(
   topRow.appendChild(meta);
   card.appendChild(topRow);
 
-  // Compact leaderboard preview (top 3 + current player's row if ranked outside top 3)
+  // Leaderboard list (shows up to 5 rows, scrollable for all players)
   const scores = Array.isArray(ch.topScores) ? ch.topScores : [];
   if (scores.length > 0) {
     const medals = isEnded ? ['👑', '🥈', '🥉'] : ['🥇', '🥈', '🥉'];
     const lb = document.createElement('div');
     lb.className = 'challenge-leaderboard';
-    const topThree = scores.slice(0, 3);
-    const parts = topThree.map((s, idx) => {
+    const parts = scores.map((s, idx) => {
       const prefix = medals[idx] ?? `#${idx + 1}`;
       const isMe = s.userId === currentUser.id;
       return `
@@ -579,22 +578,14 @@ function renderChallengeCard(
       `;
     });
 
-    if (
-      hasPlayed &&
-      ch.myRank! > 3 &&
-      ch.myTimeMs !== null &&
-      ch.myTimeMs !== undefined
-    ) {
-      parts.push('<div class="challenge-lb-sep">⋯</div>');
-      parts.push(`
-        <div class="challenge-lb-row me">
-          <span class="challenge-lb-name">#${ch.myRank} ${escapeHtml(currentUser.username)}</span>
-          <span class="challenge-lb-time">${formatTime(ch.myTimeMs)}</span>
-        </div>
-      `);
-    }
-
     lb.innerHTML = parts.join('');
+    if (scores.length > 5) {
+      lb.addEventListener('click', (e) => {
+        if (e.target === lb && e.offsetX > lb.clientWidth) {
+          e.stopPropagation();
+        }
+      });
+    }
     card.appendChild(lb);
   }
 

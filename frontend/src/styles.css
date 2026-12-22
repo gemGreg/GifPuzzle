@@ -392,6 +392,10 @@ input {
   color: var(--text-muted);
 }
 
+.challenge-card.is-ended .challenge-leaderboard {
+  pointer-events: auto;
+}
+
 .challenge-leaderboard {
   display: flex;
   flex-direction: column;
@@ -399,6 +403,23 @@ input {
   background: var(--bg-dark);
   border-radius: 7px;
   padding: 6px 8px;
+  max-height: 124px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.challenge-leaderboard::-webkit-scrollbar {
+  width: 5px;
+}
+
+.challenge-leaderboard::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.challenge-leaderboard::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
 }
 
 .challenge-lb-row {
@@ -407,8 +428,10 @@ input {
   justify-content: space-between;
   gap: 8px;
   font-size: 11px;
+  line-height: 16px;
   padding: 2px 5px;
   border-radius: 4px;
+  flex-shrink: 0;
 }
 
 .challenge-lb-row.me {
@@ -428,13 +451,6 @@ input {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--green);
-}
-
-.challenge-lb-sep {
-  text-align: center;
-  font-size: 10px;
-  line-height: 1;
-  color: var(--text-muted);
 }
 
 .gif-grid {

@@ -1062,7 +1062,7 @@ async function handleGetChannelPuzzles(
         playerCount: scores.length,
         bestTimeMs: scores[0]?.timeMs ?? null,
         bestUsername: scores[0]?.username ?? null,
-        topScores: scores.slice(0, 5),
+        topScores: scores,
         myRank: myIdx >= 0 ? myIdx + 1 : null,
         myTimeMs: myIdx >= 0 ? scores[myIdx].timeMs : null,
       };
@@ -1199,7 +1199,7 @@ async function handleGetChannelPuzzles(
       playerCount: scores.length,
       bestTimeMs: scores[0]?.timeMs ?? null,
       bestUsername: scores[0]?.username ?? null,
-      topScores: scores.slice(0, 5),
+      topScores: scores,
       myRank: myIdx >= 0 ? myIdx + 1 : null,
       myTimeMs: myIdx >= 0 ? scores[myIdx].timeMs : null,
     };
