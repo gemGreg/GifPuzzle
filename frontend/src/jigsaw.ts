@@ -465,6 +465,32 @@ export class ClassicGifJigsaw {
       if (this.destroyed) return;
 
       const isGifBytes = this.hasGifMagicBytes(fetchedBuffer);
+
+      // Prefer pure-JS GIF87a/GIF89a decoder for GIFs to avoid mobile WebView ImageDecoder/VideoFrame BGRA/tearing bugs
+      if (isGifBytes) {
+        try {
+          const jsFrames = decodeGifFramesFallback(fetchedBuffer, {
+            maxFrames: 60,
+            maxDim: 420,
+          });
+          if (
+            !this.destroyed &&
+            jsFrames.length >= minFramesRequired &&
+            this.finishWithDecodedFrames(jsFrames)
+          ) {
+            return;
+          }
+          for (const f of jsFrames) {
+            f.canvas.width = 0;
+            f.canvas.height = 0;
+          }
+        } catch {
+          // Fall through to ImageDecoder
+        }
+      }
+
+      if (this.destroyed) return;
+
       const mime = isGifBytes
         ? 'image/gif'
         : this.getAnimatedMime(url, detectedContentType);
