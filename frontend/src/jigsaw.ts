@@ -178,7 +178,7 @@ export class ClassicGifJigsaw {
     this.callbacks = callbacks;
 
     this.frameCanvas = document.createElement('canvas');
-    this.frameCtx = this.frameCanvas.getContext('2d');
+    this.frameCtx = this.frameCanvas.getContext('2d', { willReadFrequently: true });
     this.bgLayerCanvas = document.createElement('canvas');
     this.bgLayerCtx = this.bgLayerCanvas.getContext('2d');
     this.dragLayerCanvas = document.createElement('canvas');
@@ -531,7 +531,7 @@ export class ClassicGifJigsaw {
               const c = document.createElement('canvas');
               c.width = w;
               c.height = h;
-              const cctx = c.getContext('2d');
+              const cctx = c.getContext('2d', { willReadFrequently: true });
               if (cctx) {
                 if (typeof createImageBitmap === 'function') {
                   try {
@@ -643,7 +643,7 @@ export class ClassicGifJigsaw {
       const c = document.createElement('canvas');
       c.width = w;
       c.height = h;
-      c.getContext('2d')?.drawImage(img, 0, 0, w, h);
+      c.getContext('2d', { willReadFrequently: true })?.drawImage(img, 0, 0, w, h);
       this.finishWithDecodedFrames([{ canvas: c, durationMs: 1000 }]);
     };
     img.onerror = () => {

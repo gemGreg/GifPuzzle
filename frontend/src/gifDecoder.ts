@@ -294,7 +294,7 @@ export function decodeGifFramesFallback(
   const compCanvas = document.createElement('canvas');
   compCanvas.width = logicalW;
   compCanvas.height = logicalH;
-  const compCtx = compCanvas.getContext('2d');
+  const compCtx = compCanvas.getContext('2d', { willReadFrequently: true });
   if (!compCtx) return [];
 
   const compImageData = compCtx.createImageData(logicalW, logicalH);
@@ -360,7 +360,7 @@ export function decodeGifFramesFallback(
       const frameCanvas = document.createElement('canvas');
       frameCanvas.width = outW;
       frameCanvas.height = outH;
-      const fctx = frameCanvas.getContext('2d');
+      const fctx = frameCanvas.getContext('2d', { willReadFrequently: true });
       fctx?.drawImage(compCanvas, 0, 0, outW, outH);
       result.push({
         canvas: frameCanvas,

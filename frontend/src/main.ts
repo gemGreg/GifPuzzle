@@ -828,11 +828,16 @@ function renderGameScreen(
     showStep();
   };
 
-  const rawAnimUrl = [puzzle.thumbUrl, puzzle.previewUrl, puzzle.mediaUrl].find((u) => {
-    if (!u || u.startsWith('demo://')) return false;
-    const clean = u.split('?')[0].toLowerCase();
-    return clean.endsWith('.gif') || clean.endsWith('.webp');
-  });
+  const animCandidates = [puzzle.thumbUrl, puzzle.previewUrl, puzzle.mediaUrl].filter(
+    (u): u is string => {
+      if (!u || u.startsWith('demo://')) return false;
+      const clean = u.split('?')[0].toLowerCase();
+      return clean.endsWith('.gif') || clean.endsWith('.webp');
+    }
+  );
+  const rawAnimUrl =
+    animCandidates.find((u) => u.split('?')[0].toLowerCase().endsWith('.gif')) ??
+    animCandidates[0];
   const animatedImageSrc = rawAnimUrl ? getPlayableMediaUrl(rawAnimUrl) : null;
 
   activeEngine = new ClassicGifJigsaw(canvas, puzzle, mediaSrc, {
