@@ -1319,15 +1319,20 @@ export class ClassicGifJigsaw {
       maxY = Math.max(maxY, p.offsetY + p.bbox.y + p.bbox.h);
     }
 
-    const margin = 12;
+    const margin = 12 / Math.max(0.5, this.zoom);
+    const boundLeft = Math.min(0, -this.panX / this.zoom) + margin;
+    const boundRight = Math.max(this.boardW, (this.boardW - this.panX) / this.zoom) - margin;
+    const boundTop = Math.min(0, -this.panY / this.zoom) + margin;
+    const boundBottom = Math.max(this.boardH, (this.boardH - this.panY) / this.zoom) - margin;
+
     let dx = 0;
     let dy = 0;
 
-    if (minX < margin) dx = margin - minX;
-    else if (maxX > this.boardW - margin) dx = this.boardW - margin - maxX;
+    if (minX < boundLeft) dx = boundLeft - minX;
+    else if (maxX > boundRight) dx = boundRight - maxX;
 
-    if (minY < margin) dy = margin - minY;
-    else if (maxY > this.boardH - margin) dy = this.boardH - margin - maxY;
+    if (minY < boundTop) dy = boundTop - minY;
+    else if (maxY > boundBottom) dy = boundBottom - maxY;
 
     if (dx !== 0 || dy !== 0) {
       for (const p of group) {
