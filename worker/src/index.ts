@@ -1518,7 +1518,8 @@ async function syncDiscordChannelScoreboard(
   env: Env,
   puzzle: StoredPuzzle,
   scores: StoredScore[],
-  actingUserId?: string | null
+  actingUserId?: string | null,
+  options?: { editOnly?: boolean }
 ): Promise<ScoreboardSyncResult> {
   const botToken = env.DISCORD_BOT_TOKEN?.trim();
   const appId = env.DISCORD_CLIENT_ID?.trim();
@@ -1638,7 +1639,7 @@ async function syncDiscordChannelScoreboard(
     if (canTryBot && botToken) {
       try {
         let shouldRepost = false;
-        if (!ended) {
+        if (!ended && !options?.editOnly) {
           try {
             const afterRes = await fetch(
               `https://discord.com/api/v10/channels/${channelId}/messages?after=${puzzle.chatMessageId}&limit=10`,
@@ -2333,7 +2334,6 @@ async function refreshStaleEndedChallengeCard(
     sourceMessageId: string | null;
     interactionToken: string;
     existingEmbed?: DiscordEmbedLike | null;
-    clickedButtonLabel?: string | null;
   }
 ): Promise<void> {
   try {
@@ -2355,15 +2355,15 @@ async function refreshStaleEndedChallengeCard(
         .bind(puzzleId)
         .first<StoredPuzzle>();
     }
-    const needsLabelUpgrade =
-      Boolean(fallback?.clickedButtonLabel) && fallback?.clickedButtonLabel !== 'Play now!';
-    if (puzzle && (isChallengeEnded(puzzle) || needsLabelUpgrade)) {
+    if (puzzle) {
       if (!puzzle.chatMessageId && fallback?.sourceMessageId) {
         puzzle.chatMessageId = fallback.sourceMessageId;
       }
       if (puzzle.chatMessageId) {
         const scores = await fetchScores(env, puzzleId);
-        await syncDiscordChannelScoreboard(env, puzzle, scores, actingUserId);
+        await syncDiscordChannelScoreboard(env, puzzle, scores, actingUserId, {
+          editOnly: true,
+        });
       }
       return;
     }
@@ -2405,9 +2405,6 @@ async function handleDiscordInteraction(
     message?: {
       id?: string;
       embeds?: DiscordEmbedLike[];
-      components?: Array<{
-        components?: Array<{ custom_id?: string; label?: string }>;
-      }>;
     };
     member?: { user?: { id?: string } };
     user?: { id?: string };
@@ -2446,10 +2443,6 @@ async function handleDiscordInteraction(
   // Type 3: MESSAGE_COMPONENT ("Play now!" / legacy "Solve This GIF" button click)
   if (interaction.type === 3 && interaction.data?.custom_id?.startsWith('play_puzzle:')) {
     const puzzleId = interaction.data.custom_id.slice('play_puzzle:'.length);
-    const clickedButtonLabel =
-      interaction.message?.components
-        ?.flatMap((row) => row.components ?? [])
-        .find((c) => c.custom_id === interaction.data?.custom_id)?.label ?? null;
 
     if (puzzleId && userId) {
       const now = Date.now();
@@ -2480,7 +2473,6 @@ async function handleDiscordInteraction(
             sourceMessageId,
             interactionToken,
             existingEmbed: interaction.message?.embeds?.[0] ?? null,
-            clickedButtonLabel,
           })
         );
       }
