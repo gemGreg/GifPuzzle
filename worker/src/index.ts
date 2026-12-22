@@ -1372,6 +1372,64 @@ async function ensureDiscordEntryPointCommand(env: Env): Promise<EntryPointSyncS
       contexts?: number[];
     }>;
 
+    const ensureSlashCommand = async () => {
+      const existingSlash = commands.find((c) => c.type === 1 && c.name === 'gifpuzzle');
+      if (existingSlash) {
+        const hasUserInstall =
+          Array.isArray(existingSlash.integration_types) &&
+          existingSlash.integration_types.includes(1);
+        const hasAllContexts =
+          Array.isArray(existingSlash.contexts) &&
+          existingSlash.contexts.includes(0) &&
+          existingSlash.contexts.includes(2);
+        if (!userInstallEnabled || (hasUserInstall && hasAllContexts)) {
+          return;
+        }
+        if (appIntegrationTypes) {
+          await fetch(
+            `https://discord.com/api/v10/applications/${encodeURIComponent(
+              appId
+            )}/commands/${encodeURIComponent(existingSlash.id)}`,
+            {
+              method: 'PATCH',
+              headers: {
+                Authorization: authHeader,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                integration_types: appIntegrationTypes,
+                contexts: [0, 1, 2],
+              }),
+            }
+          ).catch(() => {});
+        }
+        return;
+      }
+
+      const slashPayload: Record<string, unknown> = {
+        name: 'gifpuzzle',
+        description: 'Play animated GIF jigsaw puzzles!',
+        type: 1,
+      };
+      if (userInstallEnabled && appIntegrationTypes) {
+        slashPayload.integration_types = appIntegrationTypes;
+        slashPayload.contexts = [0, 1, 2];
+      }
+      await fetch(
+        `https://discord.com/api/v10/applications/${encodeURIComponent(appId)}/commands`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: authHeader,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(slashPayload),
+        }
+      ).catch(() => {});
+    };
+
+    await ensureSlashCommand();
+
     const entryCmd = commands.find((c) => c.type === 4);
 
     if (entryCmd) {
