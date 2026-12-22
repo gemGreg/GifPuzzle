@@ -791,6 +791,11 @@ async function handleMediaProxy(request: Request, env: Env): Promise<Response> {
     rawContentType.startsWith('application/octet-stream') &&
     (cleanTargetPath.endsWith('.gif') ||
       cleanTargetPath.endsWith('.webp') ||
+      cleanTargetPath.endsWith('.jpg') ||
+      cleanTargetPath.endsWith('.jpeg') ||
+      cleanTargetPath.endsWith('.png') ||
+      cleanTargetPath.endsWith('.avif') ||
+      cleanTargetPath.endsWith('.bmp') ||
       cleanTargetPath.endsWith('.mp4') ||
       cleanTargetPath.endsWith('.webm'));
 
@@ -806,6 +811,11 @@ async function handleMediaProxy(request: Request, env: Env): Promise<Response> {
   if (isOctetStreamWithMediaExt) {
     if (cleanTargetPath.endsWith('.gif')) headers.set('Content-Type', 'image/gif');
     else if (cleanTargetPath.endsWith('.webp')) headers.set('Content-Type', 'image/webp');
+    else if (cleanTargetPath.endsWith('.jpg') || cleanTargetPath.endsWith('.jpeg')) {
+      headers.set('Content-Type', 'image/jpeg');
+    } else if (cleanTargetPath.endsWith('.png')) headers.set('Content-Type', 'image/png');
+    else if (cleanTargetPath.endsWith('.avif')) headers.set('Content-Type', 'image/avif');
+    else if (cleanTargetPath.endsWith('.bmp')) headers.set('Content-Type', 'image/bmp');
     else if (cleanTargetPath.endsWith('.mp4')) headers.set('Content-Type', 'video/mp4');
     else if (cleanTargetPath.endsWith('.webm')) headers.set('Content-Type', 'video/webm');
   }
@@ -2741,6 +2751,35 @@ function hasGifUrlPath(rawUrl?: string | null): boolean {
   }
 }
 
+const IMAGE_EXT_RE = /\.(gif|jpe?g|png|webp|avif|bmp)$/i;
+const SUPPORTED_IMAGE_MIME_SET = new Set([
+  'image/gif',
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/avif',
+  'image/bmp',
+]);
+
+function isSupportedImageMime(contentType?: string | null): boolean {
+  if (!contentType) return false;
+  const ct = contentType.toLowerCase().split(';')[0].trim();
+  return SUPPORTED_IMAGE_MIME_SET.has(ct);
+}
+
+function hasImageUrlPath(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (IMAGE_EXT_RE.test(parsed.pathname)) return true;
+    const fmt = parsed.searchParams.get('format')?.toLowerCase() ?? '';
+    return ['gif', 'jpg', 'jpeg', 'png', 'webp', 'avif'].includes(fmt);
+  } catch {
+    return IMAGE_EXT_RE.test(rawUrl.split('?')[0]);
+  }
+}
+
 function hasPlayableMediaExt(rawUrl?: string | null): boolean {
   if (!rawUrl) return false;
   const clean = rawUrl.split('?')[0].toLowerCase();
@@ -2763,10 +2802,10 @@ function extractGiphyId(rawUrl?: string | null): string | null {
   return m ? m[1] : null;
 }
 
-function humanizeGifTitle(raw?: string | null, fallback = 'Discord GIF'): string {
+function humanizeGifTitle(raw?: string | null, fallback = 'Discord Image'): string {
   if (!raw) return fallback;
   const cleaned = raw
-    .replace(/\.(gifv?|mp4|webm|webp)$/i, '')
+    .replace(/\.(gifv?|mp4|webm|webp|jpe?g|png|avif|bmp)$/i, '')
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -2776,7 +2815,7 @@ function humanizeGifTitle(raw?: string | null, fallback = 'Discord GIF'): string
   return cleaned.slice(0, 90);
 }
 
-function deriveTitleFromUrl(rawUrl?: string | null, fallback = 'Shared GIF'): string {
+function deriveTitleFromUrl(rawUrl?: string | null, fallback = 'Shared Image'): string {
   if (!rawUrl) return fallback;
   try {
     const parsed = new URL(rawUrl);
@@ -2861,16 +2900,18 @@ function extractGifFromComponents(components?: DiscordComponentLike[]): GifItem 
     for (const item of candidates) {
       const m = item.media;
       if (!m) continue;
-      const ct = (m.content_type || '').toLowerCase().split(';')[0].trim();
-      const isGif = ct === 'image/gif' || hasGifUrlPath(m.url) || hasGifUrlPath(m.proxy_url);
-      if (!isGif) continue;
+      const isImg =
+        isSupportedImageMime(m.content_type) ||
+        hasImageUrlPath(m.url) ||
+        hasImageUrlPath(m.proxy_url);
+      if (!isImg) continue;
       const bestUrl =
         (m.url && isSafePublicHttpsUrl(m.url) ? m.url : null) ??
         (m.proxy_url && isSafePublicHttpsUrl(m.proxy_url) ? m.proxy_url : null);
       if (!bestUrl) continue;
       return {
         id: `msg-${generateShortId(6)}`,
-        title: humanizeGifTitle(item.description, deriveTitleFromUrl(bestUrl, 'Discord GIF')),
+        title: humanizeGifTitle(item.description, deriveTitleFromUrl(bestUrl, 'Discord Image')),
         mediaUrl: bestUrl,
         previewUrl: bestUrl,
         thumbUrl: bestUrl,
@@ -2891,16 +2932,15 @@ async function extractGifFromSingleMessage(
 ): Promise<GifItem | null> {
   if (!msg) return null;
 
-  // 1. Uploaded GIF attachments from disk
+  // 1. Uploaded image/GIF attachments from disk (JPG, PNG, WebP, GIF, AVIF, BMP)
   if (Array.isArray(msg.attachments)) {
     for (const att of msg.attachments) {
-      const ct = (att.content_type || '').toLowerCase().split(';')[0].trim();
-      const isGif =
-        ct === 'image/gif' ||
-        (att.filename ? att.filename.toLowerCase().endsWith('.gif') : false) ||
-        hasGifUrlPath(att.url) ||
-        hasGifUrlPath(att.proxy_url);
-      if (!isGif) continue;
+      const isImage =
+        isSupportedImageMime(att.content_type) ||
+        (att.filename ? IMAGE_EXT_RE.test(att.filename) : false) ||
+        hasImageUrlPath(att.url) ||
+        hasImageUrlPath(att.proxy_url);
+      if (!isImage) continue;
 
       const mediaUrl =
         (att.url && isSafePublicHttpsUrl(att.url) ? att.url : null) ??
@@ -2909,7 +2949,7 @@ async function extractGifFromSingleMessage(
 
       return {
         id: att.id ? `att-${att.id}` : `att-${generateShortId(6)}`,
-        title: humanizeGifTitle(att.title || att.description || att.filename, 'Uploaded GIF'),
+        title: humanizeGifTitle(att.title || att.description || att.filename, 'Uploaded Image'),
         mediaUrl,
         previewUrl: mediaUrl,
         thumbUrl: mediaUrl,
@@ -2923,17 +2963,22 @@ async function extractGifFromSingleMessage(
   const compGif = extractGifFromComponents(msg.components);
   if (compGif) return compGif;
 
-  // 3. Discord GIF Stickers (format_type === 4 is GIF)
+  // 3. Discord Stickers (format_type 4 = GIF, 1 = PNG, 2 = APNG)
   const stickers = [
     ...(Array.isArray(msg.sticker_items) ? msg.sticker_items : []),
     ...(Array.isArray(msg.stickers) ? msg.stickers : []),
   ];
   for (const st of stickers) {
-    if (st.format_type === 4 && st.id && /^\d+$/.test(st.id)) {
-      const stickerUrl = `https://media.discordapp.net/stickers/${st.id}.gif?size=320`;
+    if (
+      (st.format_type === 4 || st.format_type === 1 || st.format_type === 2) &&
+      st.id &&
+      /^\d+$/.test(st.id)
+    ) {
+      const ext = st.format_type === 4 ? 'gif' : 'png';
+      const stickerUrl = `https://media.discordapp.net/stickers/${st.id}.${ext}?size=320`;
       return {
         id: `stk-${st.id}`,
-        title: humanizeGifTitle(st.name, 'Sticker GIF'),
+        title: humanizeGifTitle(st.name, 'Sticker'),
         mediaUrl: stickerUrl,
         previewUrl: stickerUrl,
         thumbUrl: stickerUrl,
@@ -2943,7 +2988,7 @@ async function extractGifFromSingleMessage(
     }
   }
 
-  // 4. Unfurled Discord embeds (Tenor / Giphy / Klipy / Imgur gifv, or direct .gif image embeds)
+  // 4. Unfurled Discord embeds (Tenor / Giphy / Klipy / Imgur gifv, or direct image/GIF embeds)
   if (Array.isArray(msg.embeds)) {
     for (const emb of msg.embeds) {
       if (emb.type === 'gifv') {
@@ -3002,32 +3047,33 @@ async function extractGifFromSingleMessage(
         };
       }
 
-      // Direct .gif image or .gif thumbnail in image/rich/link embeds
+      // Direct image/GIF embed or image/thumbnail inside rich/link embeds
       const imgCandidates = [
         { media: emb.image, fallbackUrl: emb.type === 'image' ? emb.url : undefined },
         { media: emb.thumbnail, fallbackUrl: emb.type === 'image' ? emb.url : undefined },
       ];
       for (const cand of imgCandidates) {
         const m = cand.media;
-        const isGif =
-          hasGifUrlPath(m?.url) ||
-          hasGifUrlPath(m?.proxy_url) ||
-          hasGifUrlPath(cand.fallbackUrl);
-        if (!isGif) continue;
+        const isImg =
+          emb.type === 'image' ||
+          hasImageUrlPath(m?.url) ||
+          hasImageUrlPath(m?.proxy_url) ||
+          hasImageUrlPath(cand.fallbackUrl);
+        if (!isImg) continue;
 
-        const gifUrl =
-          (m?.url && isSafePublicHttpsUrl(m.url) && hasGifUrlPath(m.url) ? m.url : null) ??
+        const imgUrl =
+          (m?.url && isSafePublicHttpsUrl(m.url) && hasImageUrlPath(m.url) ? m.url : null) ??
           (m?.proxy_url && isSafePublicHttpsUrl(m.proxy_url) ? m.proxy_url : null) ??
           (m?.url && isSafePublicHttpsUrl(m.url) ? m.url : null) ??
           (cand.fallbackUrl && isSafePublicHttpsUrl(cand.fallbackUrl) ? cand.fallbackUrl : null);
-        if (!gifUrl) continue;
+        if (!imgUrl) continue;
 
         return {
           id: `emb-${generateShortId(6)}`,
-          title: humanizeGifTitle(emb.title, deriveTitleFromUrl(gifUrl, 'Shared GIF')),
-          mediaUrl: gifUrl,
-          previewUrl: gifUrl,
-          thumbUrl: gifUrl,
+          title: humanizeGifTitle(emb.title, deriveTitleFromUrl(imgUrl, 'Shared Image')),
+          mediaUrl: imgUrl,
+          previewUrl: imgUrl,
+          thumbUrl: imgUrl,
           width: Math.max(64, Math.min(2048, Number(m?.width) || 480)),
           height: Math.max(64, Math.min(2048, Number(m?.height) || 360)),
         };
@@ -3042,10 +3088,10 @@ async function extractGifFromSingleMessage(
       const candidate = rawMatch.replace(/[.,!?;:\]]+$/, '');
       if (!isSafePublicHttpsUrl(candidate)) continue;
 
-      if (hasGifUrlPath(candidate)) {
+      if (hasImageUrlPath(candidate)) {
         return {
           id: `url-${generateShortId(6)}`,
-          title: deriveTitleFromUrl(candidate, 'Linked GIF'),
+          title: deriveTitleFromUrl(candidate, 'Linked Image'),
           mediaUrl: candidate,
           previewUrl: candidate,
           thumbUrl: candidate,
@@ -3176,7 +3222,7 @@ async function handleDiscordInteraction(
         type: 4,
         data: {
           content:
-            '❌ No GIF found in that message. Right-click a message with an uploaded GIF or a GIF link and choose **Create puzzle from this GIF**!',
+            '❌ No image or GIF found in that message. Right-click a message with an uploaded image/GIF or a link and choose **Create puzzle from this GIF**!',
           flags: EPHEMERAL_MESSAGE_FLAG,
         },
       });

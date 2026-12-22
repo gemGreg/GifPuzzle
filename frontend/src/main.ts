@@ -1012,7 +1012,7 @@ function renderCustomGifPreviewScreen(gif: GifItem): void {
       <div class="custom-gif-stage">
         <div class="custom-gif-card">
           <div class="custom-gif-header">
-            <h2>🧩 Create Puzzle from GIF</h2>
+            <h2>🧩 Create Puzzle</h2>
             <p>Choose difficulty and solve to open a 24h challenge in this channel.</p>
           </div>
 

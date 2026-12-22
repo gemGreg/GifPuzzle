@@ -554,19 +554,28 @@ export class ClassicGifJigsaw {
 
     if (hasVideoBackup) {
       this.initVideoMedia();
+    } else if (fetchedBuffer) {
+      const ctClean = (detectedContentType || '').split(';')[0].trim() || 'image/jpeg';
+      const blobUrl = URL.createObjectURL(new Blob([fetchedBuffer], { type: ctClean }));
+      this.initStaticImageFallback(blobUrl, true, url);
     } else {
       this.initStaticImageFallback(url);
     }
   }
 
-  private initStaticImageFallback(url: string): void {
+  private initStaticImageFallback(
+    url: string,
+    isObjectUrl = false,
+    networkFallbackUrl?: string
+  ): void {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
+      if (isObjectUrl) URL.revokeObjectURL(url);
       if (this.destroyed) return;
       const srcW = Math.max(1, img.naturalWidth || this.puzzle.width || 420);
       const srcH = Math.max(1, img.naturalHeight || this.puzzle.height || 315);
-      const scale = Math.min(1, 420 / Math.max(srcW, srcH));
+      const scale = Math.min(1, 720 / Math.max(srcW, srcH));
       const w = Math.max(1, Math.round(srcW * scale));
       const h = Math.max(1, Math.round(srcH * scale));
       const c = document.createElement('canvas');
@@ -576,7 +585,12 @@ export class ClassicGifJigsaw {
       this.finishWithDecodedFrames([{ canvas: c, durationMs: 1000 }]);
     };
     img.onerror = () => {
+      if (isObjectUrl) URL.revokeObjectURL(url);
       if (!this.destroyed) {
+        if (isObjectUrl && networkFallbackUrl) {
+          this.initStaticImageFallback(networkFallbackUrl, false);
+          return;
+        }
         this.initVideoMedia(true);
       }
     };
