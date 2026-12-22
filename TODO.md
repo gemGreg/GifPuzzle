@@ -12,6 +12,6 @@
 
 ## Optional Pre-Launch Backlog
 - [ ] Configure Cloudflare Rate Limiting rules on `/api/*` endpoints
-- [ ] Restrict CORS `Access-Control-Allow-Origin` from `*` to Discord Activity / app origins
-- [ ] Require `/start` record for score anti-cheat validation
-- [ ] Clean up duplicate `worker/wrangler.toml` if unused
+- [x] Restrict CORS `Access-Control-Allow-Origin` from `*` to Discord Activity / app origins
+- [x] Require `/start` record for score anti-cheat validation
+- [x] Clean up duplicate `worker/wrangler.toml` if unused

@@ -322,10 +322,51 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
 }
 
 const CORS_HEADERS: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
+
+function getAllowedCorsOrigin(request: Request, env: Env): string | null {
+  const origin = request.headers.get('Origin');
+  if (!origin) return null;
+  try {
+    const reqOrigin = new URL(request.url).origin;
+    if (origin === reqOrigin) return origin;
+
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol === 'https:' &&
+      (host.endsWith('.discordsays.com') ||
+        host === 'discord.com' ||
+        host.endsWith('.discord.com'))
+    ) {
+      return origin;
+    }
+
+    if (env.ALLOW_LOCAL_DEV === '1' && (host === 'localhost' || host === '127.0.0.1')) {
+      return origin;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function withCorsHeaders(response: Response, request: Request, env: Env): Response {
+  const allowedOrigin = getAllowedCorsOrigin(request, env);
+  const headers = new Headers(response.headers);
+  headers.delete('Access-Control-Allow-Origin');
+  if (allowedOrigin) {
+    headers.set('Access-Control-Allow-Origin', allowedOrigin);
+  }
+  headers.append('Vary', 'Origin');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -1837,16 +1878,17 @@ async function handleSubmitScore(
     return jsonResponse({ error: 'Invalid solve time.' }, 400);
   }
 
-  // Server-side anti-cheat: ensure reported solve time cannot be faster than server elapsed time
+  // Server-side anti-cheat: require /start record and ensure reported solve time cannot be faster than server elapsed time
   const startedAt = await getPuzzleStart(env, puzzleId, user.id);
-  if (startedAt !== null) {
-    const serverElapsed = Date.now() - startedAt;
-    if (serverElapsed < 2500) {
-      return jsonResponse({ error: 'Solve time too fast.' }, 400);
-    }
-    if (timeMs < serverElapsed - 3000) {
-      timeMs = Math.max(3000, serverElapsed - 1500);
-    }
+  if (startedAt === null) {
+    return jsonResponse({ error: 'Puzzle start record not found.' }, 400);
+  }
+  const serverElapsed = Date.now() - startedAt;
+  if (serverElapsed < 2500) {
+    return jsonResponse({ error: 'Solve time too fast.' }, 400);
+  }
+  if (timeMs < serverElapsed - 3000) {
+    timeMs = Math.max(3000, serverElapsed - 1500);
   }
 
   const now = Date.now();
@@ -2367,7 +2409,7 @@ async function handleConsumePendingLaunch(request: Request, env: Env): Promise<R
 export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      return withCorsHeaders(new Response(null, { status: 204, headers: CORS_HEADERS }), request, env);
     }
 
     const url = new URL(request.url);
@@ -2378,93 +2420,97 @@ export default {
       if (env.ASSETS) {
         return env.ASSETS.fetch(request);
       }
-      return jsonResponse({ ok: true, service: 'gifpuzzle-worker' });
+      return withCorsHeaders(jsonResponse({ ok: true, service: 'gifpuzzle-worker' }), request, env);
     }
 
-    try {
-      if (path === '/api/health' && request.method === 'GET') {
-        if (url.searchParams.get('sync') === '1') {
-          const entryPoint = await ensureDiscordEntryPointCommand(env);
-          return jsonResponse({ ok: true, hasDb: Boolean(env.DB), entryPoint });
+    const apiResponse = await (async (): Promise<Response> => {
+      try {
+        if (path === '/api/health' && request.method === 'GET') {
+          if (url.searchParams.get('sync') === '1') {
+            const entryPoint = await ensureDiscordEntryPointCommand(env);
+            return jsonResponse({ ok: true, hasDb: Boolean(env.DB), entryPoint });
+          }
+          return jsonResponse({ ok: true, hasDb: Boolean(env.DB) });
         }
-        return jsonResponse({ ok: true, hasDb: Boolean(env.DB) });
-      }
 
-      if (path === '/api/interactions' && request.method === 'POST') {
-        return await handleDiscordInteraction(request, env, ctx);
-      }
-
-      if (path === '/api/pending-launch' && request.method === 'GET') {
-        return await handleConsumePendingLaunch(request, env);
-      }
-
-      if (path === '/api/token' && request.method === 'POST') {
-        const bgSync = ensureDiscordEntryPointCommand(env).catch(() => {});
-        if (ctx?.waitUntil) {
-          ctx.waitUntil(bgSync);
+        if (path === '/api/interactions' && request.method === 'POST') {
+          return await handleDiscordInteraction(request, env, ctx);
         }
-        return await handleDiscordToken(request, env);
-      }
 
-      if (path === '/api/share-card' && request.method === 'POST') {
-        return await handleShareCardUpload(request, env);
-      }
+        if (path === '/api/pending-launch' && request.method === 'GET') {
+          return await handleConsumePendingLaunch(request, env);
+        }
 
-      if (path === '/api/gifs/trending' && request.method === 'GET') {
-        return await handleKlipyGifs(request, env, 'trending');
-      }
+        if (path === '/api/token' && request.method === 'POST') {
+          const bgSync = ensureDiscordEntryPointCommand(env).catch(() => {});
+          if (ctx?.waitUntil) {
+            ctx.waitUntil(bgSync);
+          }
+          return await handleDiscordToken(request, env);
+        }
 
-      if (path === '/api/gifs/search' && request.method === 'GET') {
-        return await handleKlipyGifs(request, env, 'search');
-      }
+        if (path === '/api/share-card' && request.method === 'POST') {
+          return await handleShareCardUpload(request, env);
+        }
 
-      if (path === '/api/media' && request.method === 'GET') {
-        return await handleMediaProxy(request);
-      }
+        if (path === '/api/gifs/trending' && request.method === 'GET') {
+          return await handleKlipyGifs(request, env, 'trending');
+        }
 
-      if (path === '/api/puzzles' && request.method === 'POST') {
-        return await handleCreatePuzzle(request, env);
-      }
+        if (path === '/api/gifs/search' && request.method === 'GET') {
+          return await handleKlipyGifs(request, env, 'search');
+        }
 
-      const channelBotMatch = path.match(/^\/api\/channels\/([a-zA-Z0-9_-]+)\/bot-status$/);
-      if (channelBotMatch && request.method === 'GET') {
-        return await handleGetChannelBotStatus(env, channelBotMatch[1]);
-      }
+        if (path === '/api/media' && request.method === 'GET') {
+          return await handleMediaProxy(request);
+        }
 
-      const channelMatch = path.match(/^\/api\/channels\/([a-zA-Z0-9_-]+)\/puzzles$/);
-      if (channelMatch && request.method === 'GET') {
-        return await handleGetChannelPuzzles(request, env, channelMatch[1]);
-      }
+        if (path === '/api/puzzles' && request.method === 'POST') {
+          return await handleCreatePuzzle(request, env);
+        }
 
-      const puzzleMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)$/);
-      if (puzzleMatch && request.method === 'GET') {
-        return await handleGetPuzzle(env, puzzleMatch[1]);
-      }
+        const channelBotMatch = path.match(/^\/api\/channels\/([a-zA-Z0-9_-]+)\/bot-status$/);
+        if (channelBotMatch && request.method === 'GET') {
+          return await handleGetChannelBotStatus(env, channelBotMatch[1]);
+        }
 
-      const startMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/start$/);
-      if (startMatch && request.method === 'POST') {
-        return await handleStartPuzzle(request, env, startMatch[1]);
-      }
+        const channelMatch = path.match(/^\/api\/channels\/([a-zA-Z0-9_-]+)\/puzzles$/);
+        if (channelMatch && request.method === 'GET') {
+          return await handleGetChannelPuzzles(request, env, channelMatch[1]);
+        }
 
-      const publishMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/publish$/);
-      if (publishMatch && request.method === 'POST') {
-        return await handlePublishPuzzle(request, env, publishMatch[1]);
-      }
+        const puzzleMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)$/);
+        if (puzzleMatch && request.method === 'GET') {
+          return await handleGetPuzzle(env, puzzleMatch[1]);
+        }
 
-      const cancelMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/cancel$/);
-      if (cancelMatch && request.method === 'POST') {
-        return await handleCancelPuzzle(request, env, cancelMatch[1]);
-      }
+        const startMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/start$/);
+        if (startMatch && request.method === 'POST') {
+          return await handleStartPuzzle(request, env, startMatch[1]);
+        }
 
-      const scoreMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/scores$/);
-      if (scoreMatch && request.method === 'POST') {
-        return await handleSubmitScore(request, env, scoreMatch[1]);
-      }
+        const publishMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/publish$/);
+        if (publishMatch && request.method === 'POST') {
+          return await handlePublishPuzzle(request, env, publishMatch[1]);
+        }
 
-      return jsonResponse({ error: 'Not found.' }, 404);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Internal server error';
-      return jsonResponse({ error: message }, 500);
-    }
+        const cancelMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/cancel$/);
+        if (cancelMatch && request.method === 'POST') {
+          return await handleCancelPuzzle(request, env, cancelMatch[1]);
+        }
+
+        const scoreMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/scores$/);
+        if (scoreMatch && request.method === 'POST') {
+          return await handleSubmitScore(request, env, scoreMatch[1]);
+        }
+
+        return jsonResponse({ error: 'Not found.' }, 404);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Internal server error';
+        return jsonResponse({ error: message }, 500);
+      }
+    })();
+
+    return withCorsHeaders(apiResponse, request, env);
   },
 };
