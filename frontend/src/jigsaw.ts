@@ -907,8 +907,13 @@ export class ClassicGifJigsaw {
     this.startLoop();
   };
 
+  private onContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
+
   private bindPointerEvents(): void {
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    this.canvas.addEventListener('contextmenu', this.onContextMenu);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     this.canvas.addEventListener('touchstart', this.onTouchPrevent, { passive: false });
     this.canvas.addEventListener('touchmove', this.onTouchPrevent, { passive: false });
@@ -922,6 +927,7 @@ export class ClassicGifJigsaw {
 
   private unbindPointerEvents(): void {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     this.canvas.removeEventListener('wheel', this.onWheel);
     this.canvas.removeEventListener('touchstart', this.onTouchPrevent);
     this.canvas.removeEventListener('touchmove', this.onTouchPrevent);
@@ -1048,6 +1054,21 @@ export class ClassicGifJigsaw {
       return;
     }
 
+    // Holding right or middle mouse button anywhere on the board pans the camera
+    if (e.button === 2 || e.button === 1) {
+      this.isPanning = true;
+      this.panPointerId = e.pointerId;
+      this.lastPointerX = screenPt.x;
+      this.lastPointerY = screenPt.y;
+      this.canvas.style.cursor = 'grabbing';
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
+      return;
+    }
+
     const { x, y } = this.screenToWorld(screenPt.x, screenPt.y);
     if (this.sortDirty || this.sortedPieces.length !== this.pieces.length) {
       this.sortedPieces = [...this.pieces].sort((a, b) => a.zOrder - b.zOrder);
@@ -1100,8 +1121,8 @@ export class ClassicGifJigsaw {
       }
     }
 
-    // Dragging on empty background while zoomed/panned (or middle-click) pans the board
-    if (!hitPiece && (this.zoom !== 1 || this.panX !== 0 || this.panY !== 0 || e.button === 1)) {
+    // Holding/dragging empty screen on mobile or desktop pans the board at any zoom level
+    if (!hitPiece) {
       this.isPanning = true;
       this.panPointerId = e.pointerId;
       this.lastPointerX = screenPt.x;
