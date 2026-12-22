@@ -1009,7 +1009,7 @@ export class ClassicGifJigsaw {
   }
 
   private onWheel = (e: WheelEvent): void => {
-    if (this.solved || this.inputLocked || this.showGhost) return;
+    if (this.inputLocked || this.showGhost) return;
     if (e.cancelable) e.preventDefault();
 
     let dy = e.deltaY;
@@ -1024,7 +1024,7 @@ export class ClassicGifJigsaw {
   };
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (this.solved || this.inputLocked) return;
+    if (this.inputLocked) return;
 
     // Clicking anywhere while Preview overlay is open closes Preview cleanly
     if (this.showGhost) {
@@ -1060,7 +1060,7 @@ export class ClassicGifJigsaw {
     }
 
     // Holding right or middle mouse button anywhere on the board pans the camera
-    if (e.button === 2 || e.button === 1) {
+    if (e.button === 2 || e.button === 1 || this.solved) {
       this.isPanning = true;
       this.panPointerId = e.pointerId;
       this.lastPointerX = screenPt.x;
@@ -1666,12 +1666,11 @@ export class ClassicGifJigsaw {
     ctx.fillStyle = this.isLightTheme ? '#f2f3f5' : '#1e1f22';
     ctx.fillRect(0, 0, this.boardW, this.boardH);
 
-    // Completed puzzle celebration view (keeps puzzle size, shifts cleanly beside the victory panel)
+    // Completed puzzle celebration view (scales to fit available screen space, centered, zoomable & pannable)
     if (this.solved && media) {
       const availW = Math.max(160, this.boardW - this.solvedPanelReserve - 32);
       const availH = Math.max(140, this.boardH - 32);
       const scale = Math.min(
-        1,
         availW / Math.max(1, this.puzzleW),
         availH / Math.max(1, this.puzzleH)
       );
@@ -1681,6 +1680,8 @@ export class ClassicGifJigsaw {
       const drawY = (this.boardH - drawH) / 2;
 
       ctx.save();
+      ctx.translate(this.panX, this.panY);
+      ctx.scale(this.zoom, this.zoom);
       ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
       ctx.shadowBlur = 24;
       ctx.fillStyle = this.isLightTheme ? '#f2f3f5' : '#1e1f22';
