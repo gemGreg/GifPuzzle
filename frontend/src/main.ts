@@ -188,7 +188,7 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     <div class="screen">
       <header class="topbar">
         <div class="topbar-left">
-          <div class="brand">🧩 GIF Puzzle <span class="badge">Classic Jigsaw</span></div>
+          <div class="brand">GIF Puzzle <span class="badge">Classic Jigsaw</span></div>
         </div>
         <div class="topbar-right">
           ${renderUserPill()}
@@ -658,7 +658,7 @@ function renderGameScreen(
 
         <div class="topbar-center">
           <div class="stat-pill">⏱️ <span id="timerText">${initialTimerLabel}</span></div>
-          <div class="stat-pill">🧩 <span id="progressText">${initialProgressLabel}</span></div>
+          <div class="stat-pill">Pieces: <span id="progressText">${initialProgressLabel}</span></div>
           ${targetPillHtml}
         </div>
 
@@ -1012,7 +1012,7 @@ function renderCustomGifPreviewScreen(gif: GifItem): void {
       <div class="custom-gif-stage">
         <div class="custom-gif-card">
           <div class="custom-gif-header">
-            <h2>🧩 Create Puzzle</h2>
+            <h2>Create Puzzle</h2>
             <p>Choose difficulty and solve to open a 24h challenge in this channel.</p>
           </div>
 
@@ -1037,7 +1037,7 @@ function renderCustomGifPreviewScreen(gif: GifItem): void {
 
           <div class="custom-gif-actions">
             <button class="btn btn-primary custom-gif-start-btn" id="customStartBtn" type="button">
-              🧩 Start Puzzle
+              Start Puzzle
             </button>
           </div>
         </div>
