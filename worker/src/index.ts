@@ -48,8 +48,8 @@ interface GifItem {
 }
 
 const CHALLENGE_DURATION_MS = 24 * 60 * 60 * 1000;
-const MAX_ACTIVE_PER_USER_PER_CHANNEL = 2;
-const MAX_ACTIVE_PER_CHANNEL = 10;
+const MAX_ACTIVE_PER_USER_PER_CHANNEL = 3;
+const MAX_ACTIVE_PER_CHANNEL = 12;
 
 interface StoredPuzzle {
   id: string;

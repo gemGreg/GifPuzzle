@@ -881,16 +881,16 @@ function showVictoryPanel(
   }
 
   // Only show "Open Challenge in Chat" if this is a brand-new challenge created by the player
-  const isUserLimitReached = currentUserActiveCount >= 2;
-  const isChannelLimitReached = currentChannelActiveCount >= 10;
+  const isUserLimitReached = currentUserActiveCount >= 3;
+  const isChannelLimitReached = currentChannelActiveCount >= 12;
   let openChallengeBtnHtml = '';
   if (!isJoinedChallenge && !isExpired) {
     if (isUserLimitReached) {
       openChallengeBtnHtml =
-        '<button class="btn" id="victoryShareBtn" disabled title="You already have 2 active challenges in this channel. End one to open another." style="flex:1 1 100%;">Limit Reached (2/2 Your Challenges)</button>';
+        '<button class="btn" id="victoryShareBtn" disabled title="You already have 3 active challenges in this channel. End one to open another." style="flex:1 1 100%;">Limit Reached (3/3 Your Challenges)</button>';
     } else if (isChannelLimitReached) {
       openChallengeBtnHtml =
-        '<button class="btn" id="victoryShareBtn" disabled title="This channel already has 10 active challenges. Wait for one to end." style="flex:1 1 100%;">Channel Limit Reached (10/10)</button>';
+        '<button class="btn" id="victoryShareBtn" disabled title="This channel already has 12 active challenges. Wait for one to end." style="flex:1 1 100%;">Channel Limit Reached (12/12)</button>';
     } else {
       openChallengeBtnHtml =
         '<button class="btn btn-primary" id="victoryShareBtn" style="flex:1 1 100%;">🏆 Open Challenge in Chat</button>';
@@ -955,26 +955,26 @@ function showVictoryPanel(
       }
 
       if (pub.code === 'USER_LIMIT') {
-        currentUserActiveCount = Math.max(currentUserActiveCount, 2);
+        currentUserActiveCount = Math.max(currentUserActiveCount, 3);
         victoryShareBtn.disabled = true;
         victoryShareBtn.className = 'btn';
-        victoryShareBtn.textContent = 'Limit Reached (2/2 Your Challenges)';
+        victoryShareBtn.textContent = 'Limit Reached (3/3 Your Challenges)';
         victoryShareBtn.title =
           pub.error ||
-          'You already have 2 active challenges in this channel. End one to open another.';
-        showToast(pub.error || 'Limit reached: max 2 active challenges per user.');
+          'You already have 3 active challenges in this channel. End one to open another.';
+        showToast(pub.error || 'Limit reached: max 3 active challenges per user.');
         return;
       }
 
       if (pub.code === 'CHANNEL_LIMIT') {
-        currentChannelActiveCount = Math.max(currentChannelActiveCount, 10);
+        currentChannelActiveCount = Math.max(currentChannelActiveCount, 12);
         victoryShareBtn.disabled = true;
         victoryShareBtn.className = 'btn';
-        victoryShareBtn.textContent = 'Channel Limit Reached (10/10)';
+        victoryShareBtn.textContent = 'Channel Limit Reached (12/12)';
         victoryShareBtn.title =
           pub.error ||
-          'This channel already has 10 active challenges. Wait for one to end.';
-        showToast(pub.error || 'Channel limit reached: max 10 active challenges.');
+          'This channel already has 12 active challenges. Wait for one to end.';
+        showToast(pub.error || 'Channel limit reached: max 12 active challenges.');
         return;
       }
 
