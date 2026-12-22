@@ -1875,7 +1875,7 @@ async function syncDiscordChannelScoreboard(
 
   const pcs = puzzle.pieceCount === 48 ? 48 : 24;
   const embed: Record<string, unknown> = {
-    title: ended ? `🏁 GIF Puzzle (${pcs} pcs) — Final Results` : `🧩 GIF Puzzle (${pcs} pcs)`,
+    title: ended ? `🏁 GIF Puzzle (${pcs} pcs) — Final Results` : `GIF Puzzle (${pcs} pcs)`,
     description: lines.join('\n'),
     color: ended ? 0x57f287 : 0x5865f2,
     footer: {
@@ -2560,10 +2560,10 @@ async function markDeletedChallengeMessageEnded(
   interactionToken: string,
   existingEmbed?: DiscordEmbedLike | null
 ): Promise<void> {
-  const rawTitle = existingEmbed?.title || '🧩 GIF Puzzle';
+  const rawTitle = existingEmbed?.title || 'GIF Puzzle';
   const endedTitle = rawTitle.includes('Final Results')
     ? rawTitle
-    : `${rawTitle.replace(/^🧩/, '🏁')} — Final Results`;
+    : `🏁 ${rawTitle.replace(/^🧩\s*/, '')} — Final Results`;
 
   let endedDescription = existingEmbed?.description || '*Challenge ended.*';
   if (endedDescription.includes('Be the first to solve!')) {

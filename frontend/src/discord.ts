@@ -141,7 +141,7 @@ function buildChallengeMessage(options: {
   const medals = ['🥇', '🥈', '🥉'];
   const lines: string[] = [];
 
-  lines.push(`🧩 **GIF Puzzle Challenge** (${pcs} pcs)`);
+  lines.push(`**GIF Puzzle Challenge** (${pcs} pcs)`);
 
   if (options.scores && options.scores.length > 0) {
     const top = options.scores.slice(0, 5);
