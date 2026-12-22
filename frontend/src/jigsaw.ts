@@ -1259,34 +1259,36 @@ export class ClassicGifJigsaw {
     ctx.fillStyle = this.isLightTheme ? '#f2f3f5' : '#1e1f22';
     ctx.fillRect(0, 0, this.boardW, this.boardH);
 
-    const media = this.getMediaSource();
+    const media = this.getMediaSource() ?? this.lastDrawnMedia;
     if (media) {
       this.lastDrawnMedia = media;
     }
 
-    // Completed puzzle celebration view (shifts cleanly beside the victory panel)
+    // Completed puzzle celebration view (keeps puzzle size, shifts cleanly beside the victory panel)
     if (this.solved && media) {
-      const availW = Math.max(200, this.boardW - this.solvedPanelReserve - 32);
-      const availH = Math.max(180, this.boardH - 48);
-      const aspect = this.puzzle.width / this.puzzle.height;
-      let drawW = availW;
-      let drawH = drawW / aspect;
-      if (drawH > availH) {
-        drawH = availH;
-        drawW = drawH * aspect;
-      }
+      const availW = Math.max(160, this.boardW - this.solvedPanelReserve - 32);
+      const availH = Math.max(140, this.boardH - 32);
+      const scale = Math.min(
+        1,
+        availW / Math.max(1, this.puzzleW),
+        availH / Math.max(1, this.puzzleH)
+      );
+      const drawW = this.puzzleW * scale;
+      const drawH = this.puzzleH * scale;
       const drawX = (this.boardW - this.solvedPanelReserve - drawW) / 2;
       const drawY = (this.boardH - drawH) / 2;
 
       ctx.save();
       ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
       ctx.shadowBlur = 24;
+      ctx.fillStyle = this.isLightTheme ? '#f2f3f5' : '#1e1f22';
       ctx.beginPath();
       ctx.roundRect(drawX, drawY, drawW, drawH, 14);
-      ctx.save();
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
       ctx.clip();
       ctx.drawImage(media, drawX, drawY, drawW, drawH);
-      ctx.restore();
       ctx.restore();
       return;
     }

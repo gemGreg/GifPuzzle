@@ -173,20 +173,24 @@ input {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 14px 16px;
+  padding: 12px max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left));
   background: var(--bg-dark);
   border-bottom: 1px solid var(--border);
 }
 
 .search-form {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   flex: 1;
-  min-width: 220px;
+  min-width: 0;
+  width: 100%;
   gap: 8px;
 }
 
 .text-input {
-  flex: 1;
+  flex: 1 1 180px;
+  min-width: 0;
   padding: 9px 12px;
   border-radius: 8px;
   border: 1px solid var(--border);
@@ -440,6 +444,19 @@ input {
 }
 
 @media (max-width: 600px) {
+  .picker-controls {
+    padding: 10px max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
+  }
+
+  .search-form .text-input {
+    flex: 1 1 100%;
+  }
+
+  .search-form .select-input,
+  .search-form .btn {
+    flex: 1 1 auto;
+  }
+
   .gif-grid-wrap {
     padding: 12px;
   }
