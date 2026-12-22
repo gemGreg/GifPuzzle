@@ -2333,6 +2333,7 @@ async function refreshStaleEndedChallengeCard(
     sourceMessageId: string | null;
     interactionToken: string;
     existingEmbed?: DiscordEmbedLike | null;
+    clickedButtonLabel?: string | null;
   }
 ): Promise<void> {
   try {
@@ -2354,9 +2355,16 @@ async function refreshStaleEndedChallengeCard(
         .bind(puzzleId)
         .first<StoredPuzzle>();
     }
-    if (puzzle && puzzle.chatMessageId && isChallengeEnded(puzzle)) {
-      const scores = await fetchScores(env, puzzleId);
-      await syncDiscordChannelScoreboard(env, puzzle, scores, actingUserId);
+    const needsLabelUpgrade =
+      Boolean(fallback?.clickedButtonLabel) && fallback?.clickedButtonLabel !== 'Play now!';
+    if (puzzle && (isChallengeEnded(puzzle) || needsLabelUpgrade)) {
+      if (!puzzle.chatMessageId && fallback?.sourceMessageId) {
+        puzzle.chatMessageId = fallback.sourceMessageId;
+      }
+      if (puzzle.chatMessageId) {
+        const scores = await fetchScores(env, puzzleId);
+        await syncDiscordChannelScoreboard(env, puzzle, scores, actingUserId);
+      }
       return;
     }
 
@@ -2394,7 +2402,13 @@ async function handleDiscordInteraction(
     type?: number;
     token?: string;
     channel_id?: string;
-    message?: { id?: string; embeds?: DiscordEmbedLike[] };
+    message?: {
+      id?: string;
+      embeds?: DiscordEmbedLike[];
+      components?: Array<{
+        components?: Array<{ custom_id?: string; label?: string }>;
+      }>;
+    };
     member?: { user?: { id?: string } };
     user?: { id?: string };
     data?: { type?: number; name?: string; custom_id?: string };
@@ -2429,9 +2443,13 @@ async function handleDiscordInteraction(
     }
   }
 
-  // Type 3: MESSAGE_COMPONENT ("Solve This GIF" button click)
+  // Type 3: MESSAGE_COMPONENT ("Play now!" / legacy "Solve This GIF" button click)
   if (interaction.type === 3 && interaction.data?.custom_id?.startsWith('play_puzzle:')) {
     const puzzleId = interaction.data.custom_id.slice('play_puzzle:'.length);
+    const clickedButtonLabel =
+      interaction.message?.components
+        ?.flatMap((row) => row.components ?? [])
+        .find((c) => c.custom_id === interaction.data?.custom_id)?.label ?? null;
 
     if (puzzleId && userId) {
       const now = Date.now();
@@ -2462,6 +2480,7 @@ async function handleDiscordInteraction(
             sourceMessageId,
             interactionToken,
             existingEmbed: interaction.message?.embeds?.[0] ?? null,
+            clickedButtonLabel,
           })
         );
       }
