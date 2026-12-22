@@ -744,6 +744,19 @@ function renderGameScreen(
       <div class="board-shell">
         <main class="board-stage" id="boardStage">
           <canvas class="board-canvas" id="boardCanvas"></canvas>
+          <button
+            type="button"
+            class="board-pan-switch"
+            id="oneFingerPanBtn"
+            role="switch"
+            aria-checked="false"
+            title="Toggle 1-finger screen panning"
+          >
+            <span class="board-pan-switch-track" aria-hidden="true">
+              <span class="board-pan-switch-thumb"></span>
+            </span>
+            <span class="board-pan-switch-label">1-Finger Pan</span>
+          </button>
         </main>
       </div>
     </div>
@@ -755,6 +768,8 @@ function renderGameScreen(
   const ghostBtn = document.getElementById('ghostBtn')!;
   const soundBtn = document.getElementById('soundBtn')!;
   const backBtn = document.getElementById('backBtn')!;
+  const oneFingerPanBtn = document.getElementById('oneFingerPanBtn') as HTMLButtonElement;
+  let oneFingerPanEnabled = false;
 
   const mediaSrc = getPlayableMediaUrl(puzzle.mediaUrl);
 
@@ -857,6 +872,7 @@ function renderGameScreen(
       ghostBtn.classList.toggle('btn-active', showing);
     },
     onSolved: async (elapsedMs) => {
+      oneFingerPanBtn.hidden = true;
       if (timerInterval !== null) {
         window.clearInterval(timerInterval);
         timerInterval = null;
@@ -883,6 +899,7 @@ function renderGameScreen(
   activeEngine.setSoundEnabled(soundEnabled);
 
   if (alreadySolved && existingScore) {
+    oneFingerPanBtn.hidden = true;
     const rank = scores.findIndex((s) => s.userId === currentUser.id) + 1;
     const isExpired =
       Boolean(puzzle.isClosed) ||
@@ -897,6 +914,13 @@ function renderGameScreen(
       isExpired
     );
   }
+
+  oneFingerPanBtn.addEventListener('click', () => {
+    oneFingerPanEnabled = !oneFingerPanEnabled;
+    activeEngine?.setOneFingerPanEnabled(oneFingerPanEnabled);
+    oneFingerPanBtn.setAttribute('aria-checked', String(oneFingerPanEnabled));
+    oneFingerPanBtn.classList.toggle('is-on', oneFingerPanEnabled);
+  });
 
   ghostBtn.addEventListener('click', () => {
     activeEngine?.setShowGhost(!ghostEnabled);

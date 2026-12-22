@@ -603,6 +603,73 @@ input {
   touch-action: none;
 }
 
+.board-pan-switch {
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  z-index: 15;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(24, 26, 32, 0.86);
+  backdrop-filter: blur(8px);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.board-pan-switch[hidden] {
+  display: none !important;
+}
+
+.board-pan-switch-track {
+  position: relative;
+  width: 30px;
+  height: 17px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  transition: background 0.18s ease;
+  flex-shrink: 0;
+}
+
+.board-pan-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.18s ease;
+}
+
+.board-pan-switch.is-on {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.board-pan-switch.is-on .board-pan-switch-track {
+  background: var(--accent);
+}
+
+.board-pan-switch.is-on .board-pan-switch-thumb {
+  transform: translateX(13px);
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .board-pan-switch {
+    display: inline-flex;
+  }
+}
+
 /* Victory Side Panel (docked beside solved GIF on desktop, bottom on mobile) */
 @keyframes slideInRight {
   from {

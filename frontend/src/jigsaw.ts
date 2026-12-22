@@ -140,6 +140,7 @@ export class ClassicGifJigsaw {
   private lastPointerX = 0;
   private lastPointerY = 0;
   private isPanning = false;
+  private oneFingerPanEnabled = false;
   private panPointerId: number | null = null;
   private activePointers = new Map<number, { x: number; y: number }>();
   private lastPinchDist = 0;
@@ -218,6 +219,10 @@ export class ClassicGifJigsaw {
 
   public setSoundEnabled(enabled: boolean): void {
     this.soundEnabled = enabled;
+  }
+
+  public setOneFingerPanEnabled(enabled: boolean): void {
+    this.oneFingerPanEnabled = enabled;
   }
 
   /** Reserves horizontal space on the right (desktop) when the victory panel is docked */
@@ -1121,8 +1126,8 @@ export class ClassicGifJigsaw {
       }
     }
 
-    // Holding/dragging empty screen with mouse pans the board; on touch, require 2 fingers
-    if (!hitPiece && e.pointerType !== 'touch') {
+    // Holding/dragging empty screen with mouse pans the board; on touch, allow 1-finger pan only if enabled
+    if (!hitPiece && (e.pointerType !== 'touch' || this.oneFingerPanEnabled)) {
       this.isPanning = true;
       this.panPointerId = e.pointerId;
       this.lastPointerX = screenPt.x;
