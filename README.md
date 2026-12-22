@@ -4,15 +4,15 @@ A classic **24-piece** or **48-piece** animated GIF jigsaw puzzle built as a **D
 
 ## Features
 - **Classic organic jigsaw shapes:** Irregular jittered contours, smooth Catmull-Rom interlocking tabs, and rounded outer corners — **24 pcs** (`6×4` / `4×6`) or **48 pcs** (`8×6` / `6×8`), no rotation and no flipping.
-- **Live synchronized animation:** Slices the playing MP4/WebM loop at 60 FPS on HTML5 Canvas with high-DPI touch & mouse dragging and classic free-form group snapping.
+- **Live synchronized animation & crisp static images:** Slices playing MP4/WebM/GIF/WebP loops at 60 FPS (including a pure-JS GIF89a frame decoder fallback for iOS WebViews) as well as static photos/images on HTML5 Canvas with high-DPI touch & mouse dragging and classic free-form group snapping.
 - **3–2–1–GO countdown:** Full-screen countdown before pieces unlock and the timer starts.
 - **Klipy live GIF search:** Search-as-you-type with relevance filtering, pagination, and a 2-column mobile grid.
-- **"Create puzzle from this GIF" Message Action:** Right-click (or long-press) any Discord message → **Apps → Create puzzle from this GIF** to turn an uploaded `.gif` attachment or GIF link (Tenor, Giphy, Klipy, Imgur, direct `.gif` URL) into a 24-piece or 48-piece channel challenge (or receive a private ephemeral notice if the message contains no GIF).
+- **"Create puzzle from this GIF" Message Action:** Right-click (or long-press) any Discord message → **Apps → Create puzzle from this GIF** to turn an uploaded image or GIF (`.jpg`, `.jpeg`, `.png`, `.webp`, `.avif`, `.bmp`, `.gif`), sticker, or link (Tenor, Giphy, Klipy, Imgur, direct image/GIF URL) into a 24-piece or 48-piece channel challenge (or receive a private ephemeral notice if the message contains no image or GIF).
 - **24-hour Channel Challenges & Wordle-style Silent Scoreboard:**
   - **Silent launch (`APP_HANDLER`):** Opening GIF Puzzle launches the Activity silently (`LAUNCH_ACTIVITY`, callback type `12`) without spamming chat.
-  - **On-demand `@silent` challenge card:** Nothing is posted to chat until a player solves a GIF and clicks **🏆 Open Challenge in Chat**, which posts a single `@silent` (`SUPPRESS_NOTIFICATIONS`) embed with the animated GIF thumbnail, Top 5 leaderboard, and a clickable **🧩 Solve This GIF** button — working both with the Bot installed and in User-Installed servers/DMs via 15-minute Interaction Webhooks.
+  - **On-demand `@silent` challenge card:** Nothing is posted to chat until a player solves a puzzle and clicks **🏆 Open Challenge in Chat**, which posts a single `@silent` (`SUPPRESS_NOTIFICATIONS`) embed with the image/GIF thumbnail, Top 5 leaderboard, and a clickable **Play now!** button — working both with the Bot installed and in User-Installed servers/DMs via 15-minute Interaction Webhooks.
   - When new players solve or improve their score, the scoreboard message updates in place (or reposts `@silent` at the bottom if ≥10 newer messages have appeared in bot-enabled channels).
-  - Returning players jump straight to their completed GIF + ranking with a **Play again to improve score** button.
+  - Returning players jump straight to their completed puzzle + ranking.
   - Challenge authors can end their own challenge early (with a confirmation dialog).
 - **Security:** HMAC-SHA256 signed Discord session tokens, Ed25519 signature verification on Discord interactions, server-side solve-time verification, and SSRF-safe HTTPS media proxy with Discord CDN attachment URL refresh.
 
