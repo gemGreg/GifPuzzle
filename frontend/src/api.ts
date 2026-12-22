@@ -250,7 +250,8 @@ export async function markPuzzleStarted(puzzleId: string, user: UserInfo): Promi
 }
 
 export async function publishPuzzle(
-  puzzleId: string
+  puzzleId: string,
+  thumbPngBase64?: string
 ): Promise<{
   published: boolean;
   postedByBot: boolean;
@@ -260,9 +261,16 @@ export async function publishPuzzle(
   code?: string;
 }> {
   try {
+    const headers: Record<string, string> = { ...getAuthHeaders() };
+    let body: string | undefined;
+    if (thumbPngBase64) {
+      headers['Content-Type'] = 'application/json';
+      body = JSON.stringify({ thumbPngBase64 });
+    }
     const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}/publish`, {
       method: 'POST',
-      headers: { ...getAuthHeaders() },
+      headers,
+      body,
     });
     if (!res.ok) {
       const errData = (await res.json().catch(() => null)) as {
@@ -284,6 +292,28 @@ export async function publishPuzzle(
     };
   } catch {
     return { published: false, postedByBot: false };
+  }
+}
+
+export async function fixPuzzleThumbnail(
+  puzzleId: string,
+  thumbPngBase64: string
+): Promise<{ updated: boolean; thumbUrl?: string; chatSynced?: boolean }> {
+  try {
+    const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}/thumb`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+      },
+      body: JSON.stringify({ thumbPngBase64 }),
+    });
+    if (!res.ok) {
+      return { updated: false };
+    }
+    return (await res.json()) as { updated: boolean; thumbUrl?: string; chatSynced?: boolean };
+  } catch {
+    return { updated: false };
   }
 }
 

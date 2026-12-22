@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS puzzles (
   media_url TEXT NOT NULL,
   preview_url TEXT NOT NULL,
   thumb_url TEXT,
+  thumb_data TEXT,
   width INTEGER NOT NULL,
   height INTEGER NOT NULL,
   piece_count INTEGER NOT NULL DEFAULT 24,

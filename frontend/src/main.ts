@@ -6,6 +6,7 @@ import {
   fetchChannelChallengeLists,
   fetchPuzzle,
   fetchTrendingGifs,
+  fixPuzzleThumbnail,
   getPlayableMediaUrl,
   markPuzzleStarted,
   publishPuzzle,
@@ -22,6 +23,34 @@ import type {
   ScoreEntry,
   UserInfo,
 } from './types';
+
+function renderVerticalPaddedThumbPng(
+  source: CanvasImageSource | null,
+  width: number,
+  height: number
+): string | undefined {
+  if (!source || height <= width * 1.1 || width <= 0 || height <= 0) {
+    return undefined;
+  }
+  try {
+    const size = 160;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+    const scale = Math.min(size / width, size / height);
+    const drawW = width * scale;
+    const drawH = height * scale;
+    const dx = (size - drawW) / 2;
+    const dy = (size - drawH) / 2;
+    ctx.clearRect(0, 0, size, size);
+    ctx.drawImage(source, dx, dy, drawW, drawH);
+    return canvas.toDataURL('image/png');
+  } catch {
+    return undefined;
+  }
+}
 
 const appEl = document.getElementById('app')!;
 
@@ -793,6 +822,25 @@ function renderGameScreen(
     startSolved: alreadySolved,
     waitForStart: !alreadySolved,
     onReady: () => {
+      if (
+        puzzle.isPublished &&
+        !puzzle.isClosed &&
+        puzzle.height > puzzle.width * 1.1 &&
+        !puzzle.thumbUrl?.endsWith('/thumb.png')
+      ) {
+        const thumbPngBase64 = renderVerticalPaddedThumbPng(
+          activeEngine?.getCurrentMediaSource() ?? null,
+          puzzle.width,
+          puzzle.height
+        );
+        if (thumbPngBase64) {
+          void fixPuzzleThumbnail(puzzle.id, thumbPngBase64).then((res) => {
+            if (res.thumbUrl) {
+              puzzle.thumbUrl = res.thumbUrl;
+            }
+          });
+        }
+      }
       if (!alreadySolved) {
         startCountdown();
       }
@@ -978,7 +1026,13 @@ function showVictoryPanel(
       victoryShareBtn.disabled = true;
       victoryShareBtn.textContent = 'Opening challenge...';
 
-      const pub = await publishPuzzle(payload.puzzle.id);
+      const thumbPngBase64 = renderVerticalPaddedThumbPng(
+        activeEngine?.getCurrentMediaSource() ?? null,
+        payload.puzzle.width,
+        payload.puzzle.height
+      );
+
+      const pub = await publishPuzzle(payload.puzzle.id, thumbPngBase64);
       if (pub.published) {
         if (!payload.puzzle.isPublished) {
           currentUserActiveCount += 1;

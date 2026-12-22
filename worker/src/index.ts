@@ -107,6 +107,7 @@ const memoryPendingLaunches = new Map<
 const memoryStarts = new Map<string, number>();
 const memoryInteractionSessions = new Map<string, StoredInteractionSession>();
 const memoryPuzzleWebhooks = new Map<string, StoredPuzzleWebhook>();
+const memoryThumbData = new Map<string, string>();
 
 interface SessionUser {
   id: string;
@@ -238,6 +239,7 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
         media_url TEXT NOT NULL,
         preview_url TEXT NOT NULL,
         thumb_url TEXT,
+        thumb_data TEXT,
         width INTEGER NOT NULL,
         height INTEGER NOT NULL,
         piece_count INTEGER NOT NULL DEFAULT 24,
@@ -312,6 +314,7 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
     'ALTER TABLE puzzles ADD COLUMN channel_id TEXT',
     'ALTER TABLE puzzles ADD COLUMN chat_message_id TEXT',
     'ALTER TABLE puzzles ADD COLUMN thumb_url TEXT',
+    'ALTER TABLE puzzles ADD COLUMN thumb_data TEXT',
     'ALTER TABLE puzzles ADD COLUMN is_published INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE puzzles ADD COLUMN is_closed INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE puzzles ADD COLUMN expires_at INTEGER',
@@ -2305,6 +2308,150 @@ async function handleSubmitScore(
   return jsonResponse({ isPersonalBest, rank, scores, chatSynced: syncRes.synced });
 }
 
+function parseValidPngBase64(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  let cleaned = raw.trim();
+  const prefix = 'data:image/png;base64,';
+  if (cleaned.startsWith(prefix)) {
+    cleaned = cleaned.slice(prefix.length);
+  }
+  if (!cleaned || cleaned.length > 120_000 || !/^[A-Za-z0-9+/=]+$/.test(cleaned)) {
+    return null;
+  }
+  try {
+    const binary = atob(cleaned);
+    if (
+      binary.length < 8 ||
+      binary.charCodeAt(0) !== 0x89 ||
+      binary.charCodeAt(1) !== 0x50 ||
+      binary.charCodeAt(2) !== 0x4e ||
+      binary.charCodeAt(3) !== 0x47
+    ) {
+      return null;
+    }
+    return cleaned;
+  } catch {
+    return null;
+  }
+}
+
+async function handleGetPuzzleThumb(env: Env, puzzleId: string): Promise<Response> {
+  let thumbBase64: string | null = null;
+  if (!env.DB) {
+    thumbBase64 = memoryThumbData.get(puzzleId) ?? null;
+  } else {
+    await ensureDbSchema(env.DB);
+    const row = (await env.DB.prepare(
+      'SELECT thumb_data AS thumbData FROM puzzles WHERE id = ?'
+    )
+      .bind(puzzleId)
+      .first()) as { thumbData?: string | null } | null;
+    thumbBase64 = row?.thumbData ?? null;
+  }
+
+  if (!thumbBase64) {
+    return new Response('Not found', { status: 404 });
+  }
+
+  try {
+    const binary = atob(thumbBase64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Response(bytes, {
+      status: 200,
+      headers: {
+        'Content-Type': 'image/png',
+        'Cache-Control': 'public, max-age=86400',
+      },
+    });
+  } catch {
+    return new Response('Not found', { status: 404 });
+  }
+}
+
+async function handleFixPuzzleThumb(
+  request: Request,
+  env: Env,
+  puzzleId: string
+): Promise<Response> {
+  const user = await authenticateRequest(request, env, { userId: 'local' });
+  if (!user) {
+    return jsonResponse({ error: 'Unauthorized.' }, 401);
+  }
+  const body = (await request.json().catch(() => null)) as { thumbPngBase64?: unknown } | null;
+  const validThumbBase64 = parseValidPngBase64(body?.thumbPngBase64);
+  if (!validThumbBase64) {
+    return jsonResponse({ error: 'Invalid PNG thumbnail.' }, 400);
+  }
+
+  const customThumbUrl = `${new URL(request.url).origin}/api/puzzles/${encodeURIComponent(puzzleId)}/thumb.png`;
+
+  if (!env.DB) {
+    const puzzle = memoryPuzzles.get(puzzleId);
+    if (!puzzle) return jsonResponse({ error: 'Puzzle not found.' }, 404);
+    if (puzzle.height <= puzzle.width * 1.1) {
+      return jsonResponse({ updated: false, reason: 'not_vertical' });
+    }
+    if (puzzle.thumbUrl.endsWith('/thumb.png')) {
+      return jsonResponse({ updated: false, reason: 'already_fixed' });
+    }
+    memoryThumbData.set(puzzleId, validThumbBase64);
+    puzzle.thumbUrl = customThumbUrl;
+    memoryPuzzles.set(puzzleId, puzzle);
+    let chatSynced = false;
+    if (puzzle.isPublished && !puzzle.isClosed && puzzle.chatMessageId) {
+      const scores = await fetchScores(env, puzzleId);
+      const syncRes = await syncDiscordChannelScoreboard(env, puzzle, scores, user.id, {
+        editOnly: true,
+      });
+      chatSynced = syncRes.synced;
+    }
+    return jsonResponse({ updated: true, thumbUrl: customThumbUrl, chatSynced });
+  }
+
+  await ensureDbSchema(env.DB);
+  const puzzle = await env.DB.prepare(
+    `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
+            preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
+            width, height, COALESCE(piece_count, 24) AS pieceCount, seed,
+            channel_id AS channelId, chat_message_id AS chatMessageId,
+            is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
+            created_by_id AS createdById, created_by_name AS createdByName,
+            created_at AS createdAt
+     FROM puzzles WHERE id = ?`
+  )
+    .bind(puzzleId)
+    .first<StoredPuzzle>();
+
+  if (!puzzle) {
+    return jsonResponse({ error: 'Puzzle not found.' }, 404);
+  }
+  if (puzzle.height <= puzzle.width * 1.1) {
+    return jsonResponse({ updated: false, reason: 'not_vertical' });
+  }
+  if (puzzle.thumbUrl.endsWith('/thumb.png')) {
+    return jsonResponse({ updated: false, reason: 'already_fixed' });
+  }
+
+  await env.DB.prepare('UPDATE puzzles SET thumb_data = ?, thumb_url = ? WHERE id = ?')
+    .bind(validThumbBase64, customThumbUrl, puzzleId)
+    .run();
+  puzzle.thumbUrl = customThumbUrl;
+
+  let chatSynced = false;
+  if (Boolean(puzzle.isPublished) && !Boolean(puzzle.isClosed) && puzzle.chatMessageId) {
+    const scores = await fetchScores(env, puzzleId);
+    const syncRes = await syncDiscordChannelScoreboard(env, puzzle, scores, user.id, {
+      editOnly: true,
+    });
+    chatSynced = syncRes.synced;
+  }
+
+  return jsonResponse({ updated: true, thumbUrl: customThumbUrl, chatSynced });
+}
+
 async function handlePublishPuzzle(
   request: Request,
   env: Env,
@@ -2314,6 +2461,11 @@ async function handlePublishPuzzle(
   if (!user) {
     return jsonResponse({ error: 'Unauthorized.' }, 401);
   }
+  const body = (await request.json().catch(() => null)) as { thumbPngBase64?: unknown } | null;
+  const validThumbBase64 = parseValidPngBase64(body?.thumbPngBase64);
+  const customThumbUrl = validThumbBase64
+    ? `${new URL(request.url).origin}/api/puzzles/${encodeURIComponent(puzzleId)}/thumb.png`
+    : null;
   const now = Date.now();
   const expiresAt = now + CHALLENGE_DURATION_MS;
 
@@ -2353,6 +2505,10 @@ async function handlePublishPuzzle(
           409
         );
       }
+    }
+    if (validThumbBase64 && customThumbUrl) {
+      memoryThumbData.set(puzzleId, validThumbBase64);
+      puzzle.thumbUrl = customThumbUrl;
     }
     puzzle.isPublished = true;
     puzzle.isClosed = false;
@@ -2428,11 +2584,20 @@ async function handlePublishPuzzle(
   }
 
   const finalExpiresAt = puzzle.expiresAt ?? expiresAt;
-  await env.DB.prepare(
-    'UPDATE puzzles SET is_published = 1, is_closed = 0, expires_at = ? WHERE id = ?'
-  )
-    .bind(finalExpiresAt, puzzleId)
-    .run();
+  if (validThumbBase64 && customThumbUrl) {
+    await env.DB.prepare(
+      'UPDATE puzzles SET is_published = 1, is_closed = 0, expires_at = ?, thumb_data = ?, thumb_url = ? WHERE id = ?'
+    )
+      .bind(finalExpiresAt, validThumbBase64, customThumbUrl, puzzleId)
+      .run();
+    puzzle.thumbUrl = customThumbUrl;
+  } else {
+    await env.DB.prepare(
+      'UPDATE puzzles SET is_published = 1, is_closed = 0, expires_at = ? WHERE id = ?'
+    )
+      .bind(finalExpiresAt, puzzleId)
+      .run();
+  }
   puzzle.isPublished = true;
   puzzle.isClosed = false;
   puzzle.expiresAt = finalExpiresAt;
@@ -2472,6 +2637,7 @@ async function handleCancelPuzzle(
     memoryPuzzles.delete(puzzleId);
     memoryScores.delete(puzzleId);
     memoryPuzzleWebhooks.delete(puzzleId);
+    memoryThumbData.delete(puzzleId);
     return jsonResponse({ closed: true, deleted: true });
   }
 
@@ -3601,6 +3767,16 @@ export default {
         const channelMatch = path.match(/^\/api\/channels\/([a-zA-Z0-9_-]+)\/puzzles$/);
         if (channelMatch && request.method === 'GET') {
           return await handleGetChannelPuzzles(request, env, channelMatch[1]);
+        }
+
+        const thumbMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/thumb\.png$/);
+        if (thumbMatch && request.method === 'GET') {
+          return await handleGetPuzzleThumb(env, thumbMatch[1]);
+        }
+
+        const thumbFixMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)\/thumb$/);
+        if (thumbFixMatch && request.method === 'POST') {
+          return await handleFixPuzzleThumb(request, env, thumbFixMatch[1]);
         }
 
         const puzzleMatch = path.match(/^\/api\/puzzles\/([a-zA-Z0-9_-]+)$/);
