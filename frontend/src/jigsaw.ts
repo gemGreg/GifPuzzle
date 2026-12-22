@@ -129,10 +129,23 @@ export class ClassicGifJigsaw {
     this.boardDirty = true;
   };
 
+  private static readonly MIN_ZOOM = 0.6;
+  private static readonly MAX_ZOOM = 3.0;
+  private zoom = 1;
+  private panX = 0;
+  private panY = 0;
+
   private dragGroupId: number | null = null;
   private dragPointerId: number | null = null;
   private lastPointerX = 0;
   private lastPointerY = 0;
+  private isPanning = false;
+  private panPointerId: number | null = null;
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private lastPinchDist = 0;
+  private lastPinchMidX = 0;
+  private lastPinchMidY = 0;
+  private waitAllPointersUp = false;
 
   private rafId = 0;
   private startTime = 0;
@@ -743,6 +756,8 @@ export class ClassicGifJigsaw {
       }
       this.clampGroupToBoard(list);
     }
+    this.clampPan();
+    this.bgLayerValid = false;
     this.boardDirty = true;
   }
 
@@ -894,6 +909,7 @@ export class ClassicGifJigsaw {
 
   private bindPointerEvents(): void {
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     this.canvas.addEventListener('touchstart', this.onTouchPrevent, { passive: false });
     this.canvas.addEventListener('touchmove', this.onTouchPrevent, { passive: false });
     window.addEventListener('pointermove', this.onPointerMove);
@@ -906,6 +922,7 @@ export class ClassicGifJigsaw {
 
   private unbindPointerEvents(): void {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    this.canvas.removeEventListener('wheel', this.onWheel);
     this.canvas.removeEventListener('touchstart', this.onTouchPrevent);
     this.canvas.removeEventListener('touchmove', this.onTouchPrevent);
     window.removeEventListener('pointermove', this.onPointerMove);
@@ -924,8 +941,79 @@ export class ClassicGifJigsaw {
     };
   }
 
+  private screenToWorld(sx: number, sy: number): { x: number; y: number } {
+    return {
+      x: (sx - this.panX) / this.zoom,
+      y: (sy - this.panY) / this.zoom,
+    };
+  }
+
+  private clampPan(): void {
+    if (this.boardW <= 0 || this.boardH <= 0) return;
+    const scaledW = this.boardW * this.zoom;
+    const scaledH = this.boardH * this.zoom;
+    const marginX = this.boardW * 0.18;
+    const marginY = this.boardH * 0.18;
+
+    const minPanX = Math.min(0, this.boardW - scaledW) - marginX;
+    const maxPanX = Math.max(0, this.boardW - scaledW) + marginX;
+    const minPanY = Math.min(0, this.boardH - scaledH) - marginY;
+    const maxPanY = Math.max(0, this.boardH - scaledH) + marginY;
+
+    this.panX = Math.max(minPanX, Math.min(maxPanX, this.panX));
+    this.panY = Math.max(minPanY, Math.min(maxPanY, this.panY));
+  }
+
+  private zoomAtScreenPoint(nextZoom: number, sx: number, sy: number): void {
+    const clamped = Math.max(
+      ClassicGifJigsaw.MIN_ZOOM,
+      Math.min(ClassicGifJigsaw.MAX_ZOOM, nextZoom)
+    );
+    if (Math.abs(clamped - this.zoom) < 0.0005) return;
+
+    const worldX = (sx - this.panX) / this.zoom;
+    const worldY = (sy - this.panY) / this.zoom;
+    this.zoom = clamped;
+    this.panX = sx - worldX * this.zoom;
+    this.panY = sy - worldY * this.zoom;
+
+    // Snap cleanly back to centered 1.0x when zooming back near default
+    if (
+      Math.abs(this.zoom - 1) < 0.025 &&
+      Math.abs(this.panX) < 18 &&
+      Math.abs(this.panY) < 18
+    ) {
+      this.zoom = 1;
+      this.panX = 0;
+      this.panY = 0;
+    } else {
+      this.clampPan();
+    }
+
+    this.bgLayerValid = false;
+    this.boardDirty = true;
+    if (this.dragGroupId !== null) {
+      this.prepareDragLayers(this.dragGroupId);
+    }
+  }
+
+  private onWheel = (e: WheelEvent): void => {
+    if (this.solved || this.inputLocked || this.showGhost) return;
+    if (e.cancelable) e.preventDefault();
+
+    let dy = e.deltaY;
+    if (e.deltaMode === 1) dy *= 16;
+    else if (e.deltaMode === 2) dy *= 400;
+
+    const factor = Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0014));
+    const rect = this.canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    this.zoomAtScreenPoint(this.zoom * factor, sx, sy);
+  };
+
   private onPointerDown = (e: PointerEvent): void => {
-    if (this.solved || this.inputLocked || this.dragPointerId !== null) return;
+    if (this.solved || this.inputLocked) return;
 
     // Clicking anywhere while Preview overlay is open closes Preview cleanly
     if (this.showGhost) {
@@ -937,12 +1025,36 @@ export class ClassicGifJigsaw {
       this.video.play().catch(() => {});
     }
 
-    const { x, y } = this.getCanvasPoint(e);
+    const screenPt = this.getCanvasPoint(e);
+    this.activePointers.set(e.pointerId, screenPt);
+
+    // 2-finger pinch-to-zoom & pan on mobile
+    if (this.activePointers.size === 2) {
+      if (this.dragGroupId !== null) {
+        this.finishActiveDrag();
+      }
+      this.isPanning = false;
+      this.panPointerId = null;
+      this.waitAllPointersUp = true;
+
+      const pts = [...this.activePointers.values()];
+      this.lastPinchMidX = (pts[0].x + pts[1].x) * 0.5;
+      this.lastPinchMidY = (pts[0].y + pts[1].y) * 0.5;
+      this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      return;
+    }
+
+    if (this.waitAllPointersUp || this.activePointers.size > 1 || this.dragPointerId !== null) {
+      return;
+    }
+
+    const { x, y } = this.screenToWorld(screenPt.x, screenPt.y);
     if (this.sortDirty || this.sortedPieces.length !== this.pieces.length) {
       this.sortedPieces = [...this.pieces].sort((a, b) => a.zOrder - b.zOrder);
       this.sortDirty = false;
     }
 
+    let hitPiece = false;
     for (let i = this.sortedPieces.length - 1; i >= 0; i--) {
       const piece = this.sortedPieces[i];
       const localX = x - piece.offsetX;
@@ -959,10 +1071,11 @@ export class ClassicGifJigsaw {
 
       // Note: ctx.isPointInPath operates in canvas backing-store pixels (scaled by dpr)
       if (this.ctx.isPointInPath(piece.path, localX * this.dpr, localY * this.dpr)) {
+        hitPiece = true;
         this.dragGroupId = piece.groupId;
         this.dragPointerId = e.pointerId;
-        this.lastPointerX = x;
-        this.lastPointerY = y;
+        this.lastPointerX = screenPt.x;
+        this.lastPointerY = screenPt.y;
 
         const newZ = ++this.nextZ;
         for (const p of this.pieces) {
@@ -986,15 +1099,70 @@ export class ClassicGifJigsaw {
         break;
       }
     }
+
+    // Dragging on empty background while zoomed/panned (or middle-click) pans the board
+    if (!hitPiece && (this.zoom !== 1 || this.panX !== 0 || this.panY !== 0 || e.button === 1)) {
+      this.isPanning = true;
+      this.panPointerId = e.pointerId;
+      this.lastPointerX = screenPt.x;
+      this.lastPointerY = screenPt.y;
+      this.canvas.style.cursor = 'grabbing';
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
+    }
   };
 
   private onPointerMove = (e: PointerEvent): void => {
+    const screenPt = this.getCanvasPoint(e);
+    if (this.activePointers.has(e.pointerId)) {
+      this.activePointers.set(e.pointerId, screenPt);
+    }
+
+    if (this.activePointers.size === 2) {
+      const pts = [...this.activePointers.values()];
+      const midX = (pts[0].x + pts[1].x) * 0.5;
+      const midY = (pts[0].y + pts[1].y) * 0.5;
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+
+      const panDx = midX - this.lastPinchMidX;
+      const panDy = midY - this.lastPinchMidY;
+      if (panDx !== 0 || panDy !== 0) {
+        this.panX += panDx;
+        this.panY += panDy;
+        this.clampPan();
+        this.bgLayerValid = false;
+        this.boardDirty = true;
+      }
+
+      if (this.lastPinchDist > 4 && dist > 4) {
+        this.zoomAtScreenPoint(this.zoom * (dist / this.lastPinchDist), midX, midY);
+      }
+
+      this.lastPinchMidX = midX;
+      this.lastPinchMidY = midY;
+      this.lastPinchDist = dist;
+      return;
+    }
+
+    if (this.isPanning && e.pointerId === this.panPointerId) {
+      this.panX += screenPt.x - this.lastPointerX;
+      this.panY += screenPt.y - this.lastPointerY;
+      this.lastPointerX = screenPt.x;
+      this.lastPointerY = screenPt.y;
+      this.clampPan();
+      this.bgLayerValid = false;
+      this.boardDirty = true;
+      return;
+    }
+
     if (this.dragGroupId === null || e.pointerId !== this.dragPointerId) return;
-    const { x, y } = this.getCanvasPoint(e);
-    const dx = x - this.lastPointerX;
-    const dy = y - this.lastPointerY;
-    this.lastPointerX = x;
-    this.lastPointerY = y;
+    const dx = (screenPt.x - this.lastPointerX) / this.zoom;
+    const dy = (screenPt.y - this.lastPointerY) / this.zoom;
+    this.lastPointerX = screenPt.x;
+    this.lastPointerY = screenPt.y;
     this.dragDeltaX += dx;
     this.dragDeltaY += dy;
 
@@ -1006,8 +1174,8 @@ export class ClassicGifJigsaw {
     }
   };
 
-  private onPointerUp = (e: PointerEvent): void => {
-    if (this.dragGroupId === null || e.pointerId !== this.dragPointerId) return;
+  private finishActiveDrag(): void {
+    if (this.dragGroupId === null) return;
 
     const droppedGroupId = this.dragGroupId;
     this.dragGroupId = null;
@@ -1038,6 +1206,25 @@ export class ClassicGifJigsaw {
       this.reportProgress();
       this.checkSolved();
     }
+  }
+
+  private onPointerUp = (e: PointerEvent): void => {
+    this.activePointers.delete(e.pointerId);
+    if (this.activePointers.size < 2) {
+      this.lastPinchDist = 0;
+    }
+    if (this.activePointers.size === 0) {
+      this.waitAllPointersUp = false;
+    }
+
+    if (this.isPanning && e.pointerId === this.panPointerId) {
+      this.isPanning = false;
+      this.panPointerId = null;
+      this.canvas.style.cursor = 'grab';
+    }
+
+    if (this.dragGroupId === null || e.pointerId !== this.dragPointerId) return;
+    this.finishActiveDrag();
   };
 
   /**
@@ -1145,6 +1332,9 @@ export class ClassicGifJigsaw {
     const firstGroup = this.pieces[0]?.groupId;
     if (this.pieces.every((p) => p.groupId === firstGroup)) {
       this.solved = true;
+      this.zoom = 1;
+      this.panX = 0;
+      this.panY = 0;
       this.boardDirty = true;
       const elapsedMs = this.getElapsedMs();
 
@@ -1325,6 +1515,9 @@ export class ClassicGifJigsaw {
     let maxY = -Infinity;
     const draggedPieces: JigsawPiece[] = [];
 
+    bctx.save();
+    bctx.translate(this.panX, this.panY);
+    bctx.scale(this.zoom, this.zoom);
     for (const piece of this.sortedPieces) {
       if (piece.groupId === dragGroupId) {
         draggedPieces.push(piece);
@@ -1336,6 +1529,7 @@ export class ClassicGifJigsaw {
         this.drawSinglePiece(bctx, piece, pieceMedia, false, now);
       }
     }
+    bctx.restore();
 
     if (draggedPieces.length === 0 || !Number.isFinite(minX)) {
       return;
@@ -1352,10 +1546,11 @@ export class ClassicGifJigsaw {
     this.dragLayerW = boxW;
     this.dragLayerH = boxH;
 
-    this.dragLayerCanvas.width = Math.max(1, Math.round(boxW * this.dpr));
-    this.dragLayerCanvas.height = Math.max(1, Math.round(boxH * this.dpr));
+    const dragScale = Math.min(4, this.dpr * Math.max(1, this.zoom));
+    this.dragLayerCanvas.width = Math.max(1, Math.round(boxW * dragScale));
+    this.dragLayerCanvas.height = Math.max(1, Math.round(boxH * dragScale));
     const dctx = this.dragLayerCtx;
-    dctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    dctx.setTransform(dragScale, 0, 0, dragScale, 0, 0);
     dctx.clearRect(0, 0, boxW, boxH);
     dctx.translate(-originX, -originY);
 
@@ -1403,6 +1598,9 @@ export class ClassicGifJigsaw {
       this.dragLayerCanvas.width > 0
     ) {
       ctx.drawImage(this.bgLayerCanvas, 0, 0, this.boardW, this.boardH);
+      ctx.save();
+      ctx.translate(this.panX, this.panY);
+      ctx.scale(this.zoom, this.zoom);
       ctx.drawImage(
         this.dragLayerCanvas,
         this.dragLayerOriginX + this.dragDeltaX,
@@ -1410,6 +1608,7 @@ export class ClassicGifJigsaw {
         this.dragLayerW,
         this.dragLayerH
       );
+      ctx.restore();
       return;
     }
 
@@ -1473,9 +1672,13 @@ export class ClassicGifJigsaw {
       this.sortDirty = false;
     }
 
+    ctx.save();
+    ctx.translate(this.panX, this.panY);
+    ctx.scale(this.zoom, this.zoom);
     for (const piece of this.sortedPieces) {
       this.drawSinglePiece(ctx, piece, pieceMedia, piece.groupId === this.dragGroupId, now);
     }
+    ctx.restore();
 
     // Crisp, fully visible Preview overlay centered ON TOP of the pieces
     if (this.showGhost && media && !this.solved) {
