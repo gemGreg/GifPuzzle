@@ -506,7 +506,19 @@ export class ClassicGifJigsaw {
               c.width = w;
               c.height = h;
               const cctx = c.getContext('2d');
-              cctx?.drawImage(img, 0, 0, w, h);
+              if (cctx) {
+                if (typeof createImageBitmap === 'function') {
+                  try {
+                    const bmp = await createImageBitmap(img as unknown as ImageBitmapSource);
+                    cctx.drawImage(bmp, 0, 0, w, h);
+                    bmp.close();
+                  } catch {
+                    cctx.drawImage(img, 0, 0, w, h);
+                  }
+                } else {
+                  cctx.drawImage(img, 0, 0, w, h);
+                }
+              }
 
               const rawDurationUs =
                 typeof img.duration === 'number' && img.duration > 0 ? img.duration : 100_000;
