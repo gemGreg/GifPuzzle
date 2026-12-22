@@ -760,10 +760,13 @@ export class ClassicGifJigsaw {
     this.canvas.style.height = `${this.boardH}px`;
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
-    // Target assembled puzzle size = ~60% of playfield so players have room around the edges
+    // On portrait mobile screens, let horizontal/square puzzles use up to 88% of width
+    // (plenty of vertical space remains above/below for loose pieces); keep ~65% on desktop.
+    const isPortrait = this.boardW < this.boardH;
+    const isCompactLandscape = !isPortrait && this.boardH < 500;
+    const maxW = this.boardW * (isPortrait ? 0.88 : isCompactLandscape ? 0.72 : 0.65);
+    const maxH = this.boardH * (isPortrait ? 0.58 : isCompactLandscape ? 0.72 : 0.65);
     const aspect = this.puzzle.width / this.puzzle.height;
-    const maxW = this.boardW * 0.62;
-    const maxH = this.boardH * 0.62;
 
     if (maxW / maxH > aspect) {
       this.puzzleH = maxH;
