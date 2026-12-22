@@ -1121,8 +1121,8 @@ export class ClassicGifJigsaw {
       }
     }
 
-    // Holding/dragging empty screen on mobile or desktop pans the board at any zoom level
-    if (!hitPiece) {
+    // Holding/dragging empty screen with mouse pans the board; on touch, require 2 fingers
+    if (!hitPiece && e.pointerType !== 'touch') {
       this.isPanning = true;
       this.panPointerId = e.pointerId;
       this.lastPointerX = screenPt.x;
