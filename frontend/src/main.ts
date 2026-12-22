@@ -521,7 +521,7 @@ function renderChallengeCard(
 
   const thumb = document.createElement('div');
   thumb.className = 'challenge-thumb';
-  thumb.appendChild(createThumbElement(ch.thumbUrl || ch.previewUrl, demoUpdaters, 136, 104));
+  thumb.appendChild(createThumbElement(ch.previewUrl || ch.thumbUrl || '', demoUpdaters, 136, 104));
 
   const pcs = ch.pieceCount === 48 ? 48 : 24;
   const countText = isEnded

@@ -21,6 +21,10 @@ export function getPlayableMediaUrl(mediaUrl: string): string {
   if (mediaUrl.startsWith('demo://')) {
     return mediaUrl;
   }
+  const thumbMatch = mediaUrl.match(/\/api\/puzzles\/([a-zA-Z0-9_-]+)\/thumb\.png(?:[?#]|$)/);
+  if (thumbMatch) {
+    return `${getApiBase()}/puzzles/${encodeURIComponent(thumbMatch[1])}/thumb.png`;
+  }
   return `${getApiBase()}/media?url=${encodeURIComponent(mediaUrl)}`;
 }
 
