@@ -2234,10 +2234,106 @@ async function verifyDiscordSignature(
   }
 }
 
+interface DiscordEmbedLike {
+  title?: string;
+  description?: string;
+  color?: number;
+  thumbnail?: { url?: string };
+  footer?: { text?: string };
+}
+
+async function markDeletedChallengeMessageEnded(
+  env: Env,
+  channelId: string,
+  sourceMessageId: string,
+  interactionToken: string,
+  existingEmbed?: DiscordEmbedLike | null
+): Promise<void> {
+  const rawTitle = existingEmbed?.title || '🧩 GIF Puzzle';
+  const endedTitle = rawTitle.includes('Final Results')
+    ? rawTitle
+    : `${rawTitle.replace(/^🧩/, '🏁')} — Final Results`;
+
+  let endedDescription = existingEmbed?.description || '*Challenge ended.*';
+  if (endedDescription.includes('Be the first to solve!')) {
+    endedDescription = '*Challenge ended with no scores.*';
+  } else {
+    endedDescription = endedDescription.replace(/^🥇/m, '👑');
+  }
+
+  const rawFooter = existingEmbed?.footer?.text || '';
+  const endedFooter = rawFooter.includes('•')
+    ? `${rawFooter.split('•')[0].trim()} • Challenge ended`
+    : 'Challenge ended';
+
+  const embed: Record<string, unknown> = {
+    title: endedTitle,
+    description: endedDescription,
+    color: 0x57f287,
+    footer: { text: endedFooter },
+    timestamp: new Date().toISOString(),
+  };
+  if (existingEmbed?.thumbnail?.url) {
+    embed.thumbnail = { url: existingEmbed.thumbnail.url };
+  }
+
+  const editBody = JSON.stringify({
+    embeds: [embed],
+    components: [],
+    allowed_mentions: { parse: [] },
+  });
+
+  const botToken = env.DISCORD_BOT_TOKEN?.trim();
+  const hasValidChannelId = /^\d{15,22}$/.test(channelId);
+  if (botToken && hasValidChannelId && botStatusCache.get(channelId)?.hasBot !== false) {
+    const botPatch = await fetch(
+      `https://discord.com/api/v10/channels/${encodeURIComponent(
+        channelId
+      )}/messages/${encodeURIComponent(sourceMessageId)}`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bot ${botToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: editBody,
+      }
+    );
+    if (botPatch.ok) return;
+  }
+
+  const appId = env.DISCORD_CLIENT_ID?.trim();
+  if (!appId || !interactionToken) return;
+
+  const whHeaders = { 'Content-Type': 'application/json' };
+  const directPatch = await fetch(
+    `https://discord.com/api/v10/webhooks/${encodeURIComponent(
+      appId
+    )}/${encodeURIComponent(interactionToken)}/messages/${encodeURIComponent(
+      sourceMessageId
+    )}`,
+    { method: 'PATCH', headers: whHeaders, body: editBody }
+  );
+  if (directPatch.ok) return;
+
+  await fetch(
+    `https://discord.com/api/v10/webhooks/${encodeURIComponent(
+      appId
+    )}/${encodeURIComponent(interactionToken)}/messages/@original`,
+    { method: 'PATCH', headers: whHeaders, body: editBody }
+  );
+}
+
 async function refreshStaleEndedChallengeCard(
   env: Env,
   puzzleId: string,
-  actingUserId: string
+  actingUserId: string,
+  fallback?: {
+    channelId: string;
+    sourceMessageId: string | null;
+    interactionToken: string;
+    existingEmbed?: DiscordEmbedLike | null;
+  }
 ): Promise<void> {
   try {
     let puzzle: StoredPuzzle | null = null;
@@ -2261,6 +2357,17 @@ async function refreshStaleEndedChallengeCard(
     if (puzzle && puzzle.chatMessageId && isChallengeEnded(puzzle)) {
       const scores = await fetchScores(env, puzzleId);
       await syncDiscordChannelScoreboard(env, puzzle, scores, actingUserId);
+      return;
+    }
+
+    if (!puzzle && fallback?.sourceMessageId) {
+      await markDeletedChallengeMessageEnded(
+        env,
+        fallback.channelId,
+        fallback.sourceMessageId,
+        fallback.interactionToken,
+        fallback.existingEmbed
+      );
     }
   } catch {
     // Best-effort background cleanup
@@ -2287,7 +2394,7 @@ async function handleDiscordInteraction(
     type?: number;
     token?: string;
     channel_id?: string;
-    message?: { id?: string };
+    message?: { id?: string; embeds?: DiscordEmbedLike[] };
     member?: { user?: { id?: string } };
     user?: { id?: string };
     data?: { type?: number; name?: string; custom_id?: string };
@@ -2349,7 +2456,14 @@ async function handleDiscordInteraction(
       }
 
       if (ctx?.waitUntil) {
-        ctx.waitUntil(refreshStaleEndedChallengeCard(env, puzzleId, userId));
+        ctx.waitUntil(
+          refreshStaleEndedChallengeCard(env, puzzleId, userId, {
+            channelId,
+            sourceMessageId,
+            interactionToken,
+            existingEmbed: interaction.message?.embeds?.[0] ?? null,
+          })
+        );
       }
     }
 
