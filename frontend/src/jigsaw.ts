@@ -125,6 +125,7 @@ export class ClassicGifJigsaw {
   private colorSchemeMedia: MediaQueryList | null = null;
   private onColorSchemeChange = (e: MediaQueryListEvent): void => {
     this.isLightTheme = e.matches;
+    this.boardDirty = true;
   };
 
   private dragGroupId: number | null = null;
@@ -137,6 +138,11 @@ export class ClassicGifJigsaw {
   private inputLocked = false;
   private solved = false;
   private solvedPanelReserve = 0;
+  private boardDirty = true;
+  private lastIdleDrawMs = 0;
+  private lastRenderedFrame: CanvasImageSource | null = null;
+  private flashActiveUntil = 0;
+  private wasFlashing = false;
   private destroyed = false;
   private resizeObserver: ResizeObserver;
 
@@ -188,6 +194,7 @@ export class ClassicGifJigsaw {
 
   public setShowGhost(enabled: boolean): void {
     this.showGhost = enabled;
+    this.boardDirty = true;
     this.callbacks.onPreviewChange?.(enabled);
   }
 
@@ -202,6 +209,7 @@ export class ClassicGifJigsaw {
   /** Reserves horizontal space on the right (desktop) when the victory panel is docked */
   public setSolvedPanelReserve(px: number): void {
     this.solvedPanelReserve = Math.max(0, px);
+    this.boardDirty = true;
   }
 
   public getElapsedMs(): number {
@@ -287,6 +295,7 @@ export class ClassicGifJigsaw {
       piece.zOrder = ++this.nextZ;
     });
     this.sortDirty = true;
+    this.boardDirty = true;
   }
 
   public destroy(): void {
@@ -597,6 +606,7 @@ export class ClassicGifJigsaw {
       }
       this.clampGroupToBoard(list);
     }
+    this.boardDirty = true;
   }
 
   private measureBoard(): void {
@@ -661,6 +671,7 @@ export class ClassicGifJigsaw {
     this.nextZ = this.pieces.length + 1;
     this.sortDirty = true;
     this.bgLayerValid = false;
+    this.boardDirty = true;
 
     if (this.callbacks.startSolved) {
       this.solved = true;
@@ -820,6 +831,7 @@ export class ClassicGifJigsaw {
           }
         }
         this.sortDirty = true;
+        this.boardDirty = true;
         this.dragDeltaX = 0;
         this.dragDeltaY = 0;
         this.dragPauseStartMs = performance.now();
@@ -871,6 +883,7 @@ export class ClassicGifJigsaw {
       this.dragPauseStartMs = 0;
     }
     this.bgLayerValid = false;
+    this.boardDirty = true;
     this.dragLayerCanvas.width = 0;
     this.dragLayerCanvas.height = 0;
     this.dragDeltaX = 0;
@@ -920,6 +933,7 @@ export class ClassicGifJigsaw {
             const shiftY = neighbor.offsetY - piece.offsetY;
             const targetGroupId = neighbor.groupId;
             const flashUntil = performance.now() + 260;
+            this.flashActiveUntil = flashUntil;
 
             for (const p of this.pieces) {
               if (p.groupId === activeGroupId) {
@@ -991,6 +1005,7 @@ export class ClassicGifJigsaw {
     const firstGroup = this.pieces[0]?.groupId;
     if (this.pieces.every((p) => p.groupId === firstGroup)) {
       this.solved = true;
+      this.boardDirty = true;
       const elapsedMs = this.getElapsedMs();
 
       for (const p of this.pieces) {
@@ -1050,7 +1065,9 @@ export class ClassicGifJigsaw {
   private startLoop(): void {
     const render = (now: number) => {
       if (this.destroyed) return;
-      this.draw(now);
+      if (!document.hidden) {
+        this.draw(now);
+      }
       this.rafId = requestAnimationFrame(render);
     };
     this.rafId = requestAnimationFrame(render);
@@ -1256,13 +1273,28 @@ export class ClassicGifJigsaw {
       return;
     }
 
-    ctx.fillStyle = this.isLightTheme ? '#f2f3f5' : '#1e1f22';
-    ctx.fillRect(0, 0, this.boardW, this.boardH);
-
     const media = this.getMediaSource() ?? this.lastDrawnMedia;
     if (media) {
       this.lastDrawnMedia = media;
     }
+
+    const isFlashing = now < this.flashActiveUntil || this.wasFlashing;
+    if (!this.boardDirty && !isFlashing) {
+      if (this.animatedFrames.length > 0) {
+        if (media === this.lastRenderedFrame || now - this.lastIdleDrawMs < 33) {
+          return;
+        }
+      } else if (now - this.lastIdleDrawMs < 33) {
+        return;
+      }
+    }
+    this.boardDirty = false;
+    this.lastIdleDrawMs = now;
+    this.lastRenderedFrame = media;
+    this.wasFlashing = now < this.flashActiveUntil;
+
+    ctx.fillStyle = this.isLightTheme ? '#f2f3f5' : '#1e1f22';
+    ctx.fillRect(0, 0, this.boardW, this.boardH);
 
     // Completed puzzle celebration view (keeps puzzle size, shifts cleanly beside the victory panel)
     if (this.solved && media) {
