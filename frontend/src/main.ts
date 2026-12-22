@@ -54,8 +54,10 @@ function showConfirmDialog(options: {
   title: string;
   message: string;
   confirmLabel: string;
+  confirmVariant?: 'primary' | 'danger';
 }): Promise<boolean> {
   return new Promise((resolve) => {
+    const btnClass = options.confirmVariant === 'primary' ? 'btn btn-primary' : 'btn btn-danger';
     const backdrop = document.createElement('div');
     backdrop.className = 'confirm-backdrop';
     backdrop.innerHTML = `
@@ -64,7 +66,7 @@ function showConfirmDialog(options: {
         <p>${escapeHtml(options.message)}</p>
         <div class="confirm-actions">
           <button class="btn" type="button" id="confirmNoBtn">Cancel</button>
-          <button class="btn btn-danger" type="button" id="confirmYesBtn">${escapeHtml(
+          <button class="${btnClass}" type="button" id="confirmYesBtn">${escapeHtml(
             options.confirmLabel
           )}</button>
         </div>
@@ -84,6 +86,38 @@ function showConfirmDialog(options: {
 
     document.body.appendChild(backdrop);
   });
+}
+
+async function confirmChallengeLimitBeforeStart(): Promise<boolean> {
+  try {
+    const { active } = await fetchChannelChallengeLists(currentChannelId, currentUser.id);
+    currentChannelActiveCount = active.length;
+    currentUserActiveCount = active.filter((ch) => ch.createdById === currentUser.id).length;
+  } catch {
+    // Fall back to last known counts if offline
+  }
+
+  if (currentUserActiveCount >= 3) {
+    return showConfirmDialog({
+      title: 'Challenge Limit Reached (3/3)',
+      message:
+        'You already have 3 active challenges in this channel, so you will not be able to open a new challenge after solving this puzzle.',
+      confirmLabel: 'Solve anyway',
+      confirmVariant: 'primary',
+    });
+  }
+
+  if (currentChannelActiveCount >= 12) {
+    return showConfirmDialog({
+      title: 'Channel Limit Reached (12/12)',
+      message:
+        'This channel already has 12 active challenges, so you will not be able to open a new challenge after solving this puzzle.',
+      confirmLabel: 'Solve anyway',
+      confirmVariant: 'primary',
+    });
+  }
+
+  return true;
 }
 
 function showToast(text: string): void {
@@ -610,7 +644,15 @@ function renderGifCards(
     card.appendChild(createThumbElement(gif.previewUrl, demoUpdaters));
 
     card.addEventListener('click', async () => {
+      if (card.dataset.busy === '1') return;
+      card.dataset.busy = '1';
       card.style.opacity = '0.6';
+      const proceed = await confirmChallengeLimitBeforeStart();
+      if (!proceed) {
+        card.style.opacity = '1';
+        delete card.dataset.busy;
+        return;
+      }
       const payload = await createPuzzle(gif, currentUser, currentChannelId, selectedPieceCount);
       renderGameScreen(payload, false);
     });
@@ -1122,6 +1164,13 @@ function renderCustomGifPreviewScreen(gif: GifItem): void {
   const startBtn = document.getElementById('customStartBtn') as HTMLButtonElement;
   startBtn.addEventListener('click', async () => {
     startBtn.disabled = true;
+    startBtn.textContent = 'Checking...';
+    const proceed = await confirmChallengeLimitBeforeStart();
+    if (!proceed) {
+      startBtn.disabled = false;
+      startBtn.textContent = 'Start Puzzle';
+      return;
+    }
     startBtn.textContent = 'Starting...';
     const payload = await createPuzzle(
       resolvedGif,
