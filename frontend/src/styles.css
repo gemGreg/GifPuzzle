@@ -552,23 +552,49 @@ input {
   touch-action: none;
 }
 
+.label-mobile {
+  display: none;
+}
+
 @media (max-width: 768px) {
+  .label-desktop {
+    display: none;
+  }
+
+  .label-mobile {
+    display: inline;
+  }
+
   .screen-game .topbar {
     order: 2;
     flex-wrap: wrap;
-    justify-content: center;
+    justify-content: space-between;
+    align-items: center;
     gap: 8px;
     padding: 8px 10px max(10px, env(safe-area-inset-bottom));
     border-bottom: none;
     border-top: 1px solid var(--border);
   }
 
-  .screen-game .topbar-left,
-  .screen-game .topbar-center,
-  .screen-game .topbar-right {
+  .screen-game .topbar-center {
+    order: 1;
+    width: 100%;
     gap: 6px;
     flex-wrap: wrap;
     justify-content: center;
+  }
+
+  .screen-game .topbar-left {
+    order: 2;
+    gap: 6px;
+  }
+
+  .screen-game .topbar-right {
+    order: 3;
+    margin-left: auto;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 
   .screen-game .board-shell {
@@ -577,7 +603,7 @@ input {
   }
 
   .screen-game .stat-pill {
-    padding: 4px 9px;
+    padding: 4px 10px;
     font-size: 12px;
   }
 
@@ -605,25 +631,19 @@ input {
 
 .board-pan-switch {
   display: none;
-  position: absolute;
-  left: 50%;
-  bottom: 10px;
-  transform: translateX(-50%);
-  z-index: 15;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: 999px;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
   border: 1px solid var(--border);
-  background: rgba(24, 26, 32, 0.86);
-  backdrop-filter: blur(8px);
+  background: var(--bg-elevated);
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
 
 .board-pan-switch[hidden] {
@@ -632,8 +652,8 @@ input {
 
 .board-pan-switch-track {
   position: relative;
-  width: 30px;
-  height: 17px;
+  width: 28px;
+  height: 16px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.16);
   transition: background 0.18s ease;
@@ -644,8 +664,8 @@ input {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background: #ffffff;
   transition: transform 0.18s ease;
@@ -654,6 +674,7 @@ input {
 .board-pan-switch.is-on {
   color: var(--text);
   border-color: var(--accent);
+  background: rgba(88, 101, 242, 0.18);
 }
 
 .board-pan-switch.is-on .board-pan-switch-track {
@@ -661,7 +682,7 @@ input {
 }
 
 .board-pan-switch.is-on .board-pan-switch-thumb {
-  transform: translateX(13px);
+  transform: translateX(12px);
 }
 
 @media (max-width: 768px), (pointer: coarse) {

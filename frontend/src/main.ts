@@ -724,7 +724,10 @@ function renderGameScreen(
     <div class="screen screen-game">
       <header class="topbar">
         <div class="topbar-left">
-          <button class="btn" id="backBtn">← New GIF Challenge</button>
+          <button class="btn" id="backBtn">
+            <span class="label-desktop">← New GIF Challenge</span>
+            <span class="label-mobile">← New</span>
+          </button>
         </div>
 
         <div class="topbar-center">
@@ -734,16 +737,6 @@ function renderGameScreen(
         </div>
 
         <div class="topbar-right">
-          <button class="btn" id="ghostBtn" title="Show full GIF preview">Preview</button>
-          <button class="btn ${soundEnabled ? 'btn-active' : ''}" id="soundBtn" title="Toggle snap sound">${
-            soundEnabled ? '🔊' : '🔇'
-          }</button>
-        </div>
-      </header>
-
-      <div class="board-shell">
-        <main class="board-stage" id="boardStage">
-          <canvas class="board-canvas" id="boardCanvas"></canvas>
           <button
             type="button"
             class="board-pan-switch"
@@ -757,6 +750,16 @@ function renderGameScreen(
             </span>
             <span class="board-pan-switch-label">1-Finger Pan</span>
           </button>
+          <button class="btn" id="ghostBtn" title="Show full GIF preview">Preview</button>
+          <button class="btn ${soundEnabled ? 'btn-active' : ''}" id="soundBtn" title="Toggle snap sound">${
+            soundEnabled ? '🔊' : '🔇'
+          }</button>
+        </div>
+      </header>
+
+      <div class="board-shell">
+        <main class="board-stage" id="boardStage">
+          <canvas class="board-canvas" id="boardCanvas"></canvas>
         </main>
       </div>
     </div>
