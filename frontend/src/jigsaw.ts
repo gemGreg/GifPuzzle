@@ -153,6 +153,7 @@ export class ClassicGifJigsaw {
   private inputLocked = false;
   private solved = false;
   private solvedPanelReserve = 0;
+  private solvedPanelBottomReserve = 0;
   private boardDirty = true;
   private lastIdleDrawMs = 0;
   private lastRenderedFrame: CanvasImageSource | null = null;
@@ -225,10 +226,23 @@ export class ClassicGifJigsaw {
     this.oneFingerPanEnabled = enabled;
   }
 
-  /** Reserves horizontal space on the right (desktop) when the victory panel is docked */
-  public setSolvedPanelReserve(px: number): void {
-    this.solvedPanelReserve = Math.max(0, px);
-    this.boardDirty = true;
+  /** Reserves space on the right (desktop/landscape) or bottom (portrait mobile) when the victory panel is docked */
+  public setSolvedPanelReserve(rightPx: number, bottomPx = 0): void {
+    const nextRight = Math.max(0, rightPx);
+    const nextBottom = Math.max(0, bottomPx);
+    if (
+      this.solvedPanelReserve !== nextRight ||
+      this.solvedPanelBottomReserve !== nextBottom
+    ) {
+      this.solvedPanelReserve = nextRight;
+      this.solvedPanelBottomReserve = nextBottom;
+      if (this.solved) {
+        this.zoom = 1;
+        this.panX = 0;
+        this.panY = 0;
+      }
+      this.boardDirty = true;
+    }
   }
 
   public getElapsedMs(): number {
@@ -799,7 +813,13 @@ export class ClassicGifJigsaw {
       }
       this.clampGroupToBoard(list);
     }
-    this.clampPan();
+    if (this.solved) {
+      this.zoom = 1;
+      this.panX = 0;
+      this.panY = 0;
+    } else {
+      this.clampPan();
+    }
     this.bgLayerValid = false;
     this.boardDirty = true;
   }
@@ -1707,18 +1727,21 @@ export class ClassicGifJigsaw {
     ctx.fillStyle = this.isLightTheme ? '#f2f3f5' : '#1e1f22';
     ctx.fillRect(0, 0, this.boardW, this.boardH);
 
-    // Completed puzzle celebration view (scales to fit available screen space, centered, zoomable & pannable)
+    // Completed puzzle celebration view (scales to fit available screen space, centered evenly, zoomable & pannable)
     if (this.solved && media) {
-      const availW = Math.max(160, this.boardW - this.solvedPanelReserve - 32);
-      const availH = Math.max(140, this.boardH - 32);
+      const pad = 16;
+      const regionW = Math.max(120, this.boardW - this.solvedPanelReserve);
+      const regionH = Math.max(120, this.boardH - this.solvedPanelBottomReserve);
+      const availW = Math.max(80, regionW - pad * 2);
+      const availH = Math.max(80, regionH - pad * 2);
       const scale = Math.min(
         availW / Math.max(1, this.puzzleW),
         availH / Math.max(1, this.puzzleH)
       );
       const drawW = this.puzzleW * scale;
       const drawH = this.puzzleH * scale;
-      const drawX = (this.boardW - this.solvedPanelReserve - drawW) / 2;
-      const drawY = (this.boardH - drawH) / 2;
+      const drawX = (regionW - drawW) / 2;
+      const drawY = (regionH - drawH) / 2;
 
       ctx.save();
       ctx.translate(this.panX, this.panY);

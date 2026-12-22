@@ -964,10 +964,6 @@ function showVictoryPanel(
     topbar.style.display = 'none';
   }
 
-  // On desktop, reserve 356px on the right so the completed animated GIF sits cleanly beside the panel
-  const isDesktop = window.innerWidth > 768;
-  activeEngine?.setSolvedPanelReserve(isDesktop ? 356 : 0);
-
   const formatted = formatTime(elapsedMs);
   const medals = isExpired ? ['👑', '🥈', '🥉'] : ['🥇', '🥈', '🥉'];
 
@@ -1053,6 +1049,26 @@ function showVictoryPanel(
   `;
 
   stage.appendChild(panel);
+
+  const updateVictoryReserve = () => {
+    if (!panel.isConnected) {
+      window.removeEventListener('resize', updateVictoryReserve);
+      return;
+    }
+    const isWide = window.innerWidth > 768;
+    if (isWide) {
+      activeEngine?.setSolvedPanelReserve(356, 0);
+    } else {
+      const bottomReserve = Math.min(
+        Math.round(stage.clientHeight * 0.5),
+        panel.offsetHeight + 16
+      );
+      activeEngine?.setSolvedPanelReserve(0, bottomReserve);
+    }
+  };
+  updateVictoryReserve();
+  requestAnimationFrame(updateVictoryReserve);
+  window.addEventListener('resize', updateVictoryReserve);
 
   const victoryShareBtn = panel.querySelector('#victoryShareBtn') as HTMLButtonElement | null;
   if (victoryShareBtn && !victoryShareBtn.disabled) {
