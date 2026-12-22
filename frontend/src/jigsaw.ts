@@ -1296,7 +1296,10 @@ export class ClassicGifJigsaw {
    * (offsetX, offsetY) board-origin translations are within the snap threshold.
    */
   private trySnapGroup(activeGroupId: number): boolean {
-    const threshold = this.avgCellSize * 0.28;
+    const isMobileSnap =
+      (typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches) ||
+      this.boardW <= 768;
+    const threshold = this.avgCellSize * (isMobileSnap ? 0.56 : 0.28);
     const byId = new Map<number, JigsawPiece>();
     for (const p of this.pieces) {
       byId.set(p.id, p);
