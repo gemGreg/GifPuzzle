@@ -155,8 +155,8 @@ function createThumbElement(
   }
 
   // Use lightweight lazy-loaded <img> for WebP/GIF/JPG thumbnails (0 hardware video decoders on mobile!)
-  const lower = previewUrl.toLowerCase();
-  if (!lower.endsWith('.mp4') && !lower.endsWith('.webm')) {
+  const cleanLower = previewUrl.split('?')[0].toLowerCase();
+  if (!cleanLower.endsWith('.mp4') && !cleanLower.endsWith('.webm')) {
     const img = document.createElement('img');
     img.src = getPlayableMediaUrl(previewUrl);
     img.loading = 'lazy';
@@ -985,6 +985,154 @@ function showVictoryPanel(
   }
 }
 
+function renderCustomGifPreviewScreen(gif: GifItem): void {
+  cleanupGame();
+  cleanupDemoPreviews();
+
+  const resolvedGif: GifItem = { ...gif };
+  const demoUpdaters: Array<(t: number) => void> = [];
+
+  // Refresh active challenge counts in background so post-solve "Open Challenge in Chat" limits are accurate
+  void fetchChannelChallengeLists(currentChannelId, currentUser.id).then(({ active }) => {
+    currentChannelActiveCount = active.length;
+    currentUserActiveCount = active.filter((ch) => ch.createdById === currentUser.id).length;
+  });
+
+  appEl.innerHTML = `
+    <div class="screen">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="btn" id="customBackBtn" type="button">← Browse GIFs</button>
+        </div>
+        <div class="topbar-right">
+          ${renderUserPill()}
+        </div>
+      </header>
+
+      <div class="custom-gif-stage">
+        <div class="custom-gif-card">
+          <div class="custom-gif-header">
+            <h2>🧩 Create Puzzle from GIF</h2>
+            <p>Choose difficulty and solve to open a 24h challenge in this channel.</p>
+          </div>
+
+          <div class="custom-gif-preview" id="customGifPreview"></div>
+
+          <div class="custom-gif-pieces" role="group" aria-label="Puzzle piece count">
+            <button
+              type="button"
+              class="btn custom-piece-btn ${selectedPieceCount === 24 ? 'btn-active' : ''}"
+              data-pieces="24"
+            >
+              24 pcs <span class="custom-piece-sub">Classic (6×4)</span>
+            </button>
+            <button
+              type="button"
+              class="btn custom-piece-btn ${selectedPieceCount === 48 ? 'btn-active' : ''}"
+              data-pieces="48"
+            >
+              48 pcs <span class="custom-piece-sub">Hard (8×6)</span>
+            </button>
+          </div>
+
+          <div class="custom-gif-actions">
+            <button class="btn btn-primary custom-gif-start-btn" id="customStartBtn" type="button">
+              🧩 Start Puzzle
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const previewBox = document.getElementById('customGifPreview')!;
+  const previewSrc = resolvedGif.previewUrl || resolvedGif.mediaUrl;
+  const mediaEl = createThumbElement(
+    previewSrc,
+    demoUpdaters,
+    resolvedGif.width || 420,
+    resolvedGif.height || 315
+  );
+
+  // Capture intrinsic GIF/video dimensions once loaded so portrait/landscape grid aspect is exact
+  if (mediaEl instanceof HTMLImageElement) {
+    mediaEl.loading = 'eager';
+    mediaEl.addEventListener('load', () => {
+      if (mediaEl.naturalWidth > 0 && mediaEl.naturalHeight > 0) {
+        resolvedGif.width = mediaEl.naturalWidth;
+        resolvedGif.height = mediaEl.naturalHeight;
+      }
+    });
+    mediaEl.addEventListener(
+      'error',
+      () => {
+        if (resolvedGif.mediaUrl && resolvedGif.mediaUrl !== previewSrc) {
+          previewBox.innerHTML = '';
+          const fallbackEl = createThumbElement(resolvedGif.mediaUrl, demoUpdaters);
+          if (fallbackEl instanceof HTMLVideoElement) {
+            fallbackEl.addEventListener('loadedmetadata', () => {
+              if (fallbackEl.videoWidth > 0 && fallbackEl.videoHeight > 0) {
+                resolvedGif.width = fallbackEl.videoWidth;
+                resolvedGif.height = fallbackEl.videoHeight;
+              }
+            });
+          }
+          previewBox.appendChild(fallbackEl);
+        }
+      },
+      { once: true }
+    );
+  } else if (mediaEl instanceof HTMLVideoElement) {
+    mediaEl.preload = 'auto';
+    mediaEl.addEventListener('loadedmetadata', () => {
+      if (mediaEl.videoWidth > 0 && mediaEl.videoHeight > 0) {
+        resolvedGif.width = mediaEl.videoWidth;
+        resolvedGif.height = mediaEl.videoHeight;
+      }
+    });
+  }
+
+  previewBox.appendChild(mediaEl);
+
+  if (demoUpdaters.length > 0) {
+    const animateDemos = () => {
+      const t = performance.now() / 1000;
+      for (const fn of demoUpdaters) fn(t);
+      demoPreviewRaf = requestAnimationFrame(animateDemos);
+    };
+    demoPreviewRaf = requestAnimationFrame(animateDemos);
+  }
+
+  const pieceBtns = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('.custom-piece-btn')
+  );
+  for (const btn of pieceBtns) {
+    btn.addEventListener('click', () => {
+      selectedPieceCount = btn.dataset.pieces === '48' ? 48 : 24;
+      for (const b of pieceBtns) {
+        b.classList.toggle('btn-active', b === btn);
+      }
+    });
+  }
+
+  document.getElementById('customBackBtn')!.addEventListener('click', () => {
+    void renderPickerScreen();
+  });
+
+  const startBtn = document.getElementById('customStartBtn') as HTMLButtonElement;
+  startBtn.addEventListener('click', async () => {
+    startBtn.disabled = true;
+    startBtn.textContent = 'Starting...';
+    const payload = await createPuzzle(
+      resolvedGif,
+      currentUser,
+      currentChannelId,
+      selectedPieceCount
+    );
+    renderGameScreen(payload, false);
+  });
+}
+
 let checkingPendingLaunch = false;
 
 async function checkAndOpenPendingLaunch(): Promise<boolean> {
@@ -993,9 +1141,16 @@ async function checkAndOpenPendingLaunch(): Promise<boolean> {
   }
   checkingPendingLaunch = true;
   try {
-    const pendingId = await consumePendingLaunch(currentUser.id);
-    if (!pendingId) return false;
-    const payload = await fetchPuzzle(pendingId);
+    const pending = await consumePendingLaunch(currentUser.id);
+    if (!pending) return false;
+
+    if (pending.customGif) {
+      renderCustomGifPreviewScreen(pending.customGif);
+      return true;
+    }
+
+    if (!pending.puzzleId) return false;
+    const payload = await fetchPuzzle(pending.puzzleId);
     if (payload && !isPuzzleChallengeEnded(payload.puzzle)) {
       const alreadySolved = payload.scores.some((s) => s.userId === currentUser.id);
       if (alreadySolved) {

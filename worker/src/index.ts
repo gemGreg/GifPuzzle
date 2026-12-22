@@ -95,10 +95,15 @@ interface StoredPuzzleWebhook {
   expiresAt: number;
 }
 
+const MESSAGE_COMMAND_NAME = 'Create puzzle from this GIF';
+
 // Lightweight in-memory fallback when D1 database binding (DB) is not attached yet
 const memoryPuzzles = new Map<string, StoredPuzzle>();
 const memoryScores = new Map<string, StoredScore[]>();
-const memoryPendingLaunches = new Map<string, { puzzleId: string; createdAt: number }>();
+const memoryPendingLaunches = new Map<
+  string,
+  { puzzleId: string | null; customGif?: GifItem | null; createdAt: number }
+>();
 const memoryStarts = new Map<string, number>();
 const memoryInteractionSessions = new Map<string, StoredInteractionSession>();
 const memoryPuzzleWebhooks = new Map<string, StoredPuzzleWebhook>();
@@ -269,6 +274,7 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
         user_id TEXT NOT NULL,
         channel_id TEXT NOT NULL,
         puzzle_id TEXT NOT NULL,
+        gif_json TEXT,
         created_at INTEGER NOT NULL,
         PRIMARY KEY (user_id, channel_id)
       )
@@ -310,6 +316,7 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
     'ALTER TABLE puzzles ADD COLUMN is_closed INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE puzzles ADD COLUMN expires_at INTEGER',
     'ALTER TABLE puzzles ADD COLUMN piece_count INTEGER NOT NULL DEFAULT 24',
+    'ALTER TABLE pending_launches ADD COLUMN gif_json TEXT',
     'CREATE INDEX IF NOT EXISTS idx_puzzles_channel_created ON puzzles(channel_id, created_at DESC)',
   ]) {
     try {
@@ -390,14 +397,82 @@ function generateShortId(length = 8): string {
   return id;
 }
 
-function isAllowedKlipyMediaUrl(rawUrl: string): boolean {
+function isSafePublicHttpsUrl(rawUrl: string, selfHost?: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    return host === 'klipy.com' || host.endsWith('.klipy.com');
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port !== '' && parsed.port !== '443') return false;
+
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    if (!host) return false;
+    if (selfHost && host === selfHost.toLowerCase()) return false;
+    if (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host.endsWith('.arpa')
+    ) {
+      return false;
+    }
+    // Reject raw IPv4 / IPv6 literals to block private/loopback/metadata IP SSRF
+    if (/^\d+(\.\d+)*$/.test(host) || host.includes(':') || host.startsWith('[')) {
+      return false;
+    }
+    // Require a valid public-style domain name with an alphabetic TLD
+    if (!host.includes('.') || !/\.[a-z]{2,}$/i.test(host)) {
+      return false;
+    }
+    return true;
   } catch {
     return false;
+  }
+}
+
+function getDiscordAttachmentInfo(rawUrl: string): { isAttachment: boolean; expiredSoon: boolean } {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    const isDiscordCdn = host === 'cdn.discordapp.com' || host === 'media.discordapp.net';
+    const isAttPath =
+      parsed.pathname.startsWith('/attachments/') ||
+      parsed.pathname.startsWith('/ephemeral-attachments/');
+    if (!isDiscordCdn || !isAttPath) {
+      return { isAttachment: false, expiredSoon: false };
+    }
+    const exHex = parsed.searchParams.get('ex');
+    if (!exHex) {
+      return { isAttachment: true, expiredSoon: true };
+    }
+    const expiresMs = parseInt(exHex, 16) * 1000;
+    const expiredSoon = !Number.isFinite(expiresMs) || expiresMs <= Date.now() + 60_000;
+    return { isAttachment: true, expiredSoon };
+  } catch {
+    return { isAttachment: false, expiredSoon: false };
+  }
+}
+
+async function refreshDiscordAttachmentUrl(rawUrl: string, env: Env): Promise<string | null> {
+  const botToken = env.DISCORD_BOT_TOKEN?.trim();
+  if (!botToken) return null;
+  try {
+    const res = await fetch('https://discord.com/api/v10/attachments/refresh-urls', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bot ${botToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ attachment_urls: [rawUrl] }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      refreshed_urls?: Array<{ original?: string; refreshed?: string }>;
+    };
+    const refreshed = data?.refreshed_urls?.[0]?.refreshed;
+    return refreshed && isSafePublicHttpsUrl(refreshed) ? refreshed : null;
+  } catch {
+    return null;
   }
 }
 
@@ -650,29 +725,90 @@ async function handleKlipyGifs(
   });
 }
 
-async function handleMediaProxy(request: Request): Promise<Response> {
+const MAX_MEDIA_PROXY_BYTES = 25 * 1024 * 1024;
+
+async function handleMediaProxy(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
+  const selfHost = url.hostname;
   const target = url.searchParams.get('url') ?? '';
-  if (!isAllowedKlipyMediaUrl(target)) {
+  if (!isSafePublicHttpsUrl(target, selfHost)) {
     return jsonResponse({ error: 'Invalid or disallowed media URL.' }, 400);
   }
 
-  const upstream = await fetch(target, {
-    headers: {
-      Accept: 'video/mp4,video/webm,image/gif,image/webp,*/*',
-    },
+  const attInfo = getDiscordAttachmentInfo(target);
+  let fetchTarget = target;
+  let alreadyRefreshed = false;
+
+  if (attInfo.isAttachment && attInfo.expiredSoon) {
+    const refreshed = await refreshDiscordAttachmentUrl(target, env);
+    if (refreshed) {
+      fetchTarget = refreshed;
+      alreadyRefreshed = true;
+    }
+  }
+
+  const fetchHeaders = {
+    Accept: 'video/mp4,video/webm,image/gif,image/webp,*/*',
+  };
+
+  let upstream = await fetch(fetchTarget, {
+    headers: fetchHeaders,
+    redirect: 'follow',
   });
+
+  if (
+    !upstream.ok &&
+    attInfo.isAttachment &&
+    !alreadyRefreshed &&
+    (upstream.status === 403 || upstream.status === 404 || upstream.status === 410)
+  ) {
+    const refreshed = await refreshDiscordAttachmentUrl(target, env);
+    if (refreshed) {
+      fetchTarget = refreshed;
+      upstream = await fetch(fetchTarget, {
+        headers: fetchHeaders,
+        redirect: 'follow',
+      });
+    }
+  }
 
   if (!upstream.ok) {
     return jsonResponse({ error: 'Failed to fetch media.' }, upstream.status);
   }
 
-  const contentType = upstream.headers.get('Content-Type') ?? '';
-  if (!contentType.startsWith('video/') && !contentType.startsWith('image/')) {
+  if (upstream.url && !isSafePublicHttpsUrl(upstream.url, selfHost)) {
+    return jsonResponse({ error: 'Disallowed media redirect target.' }, 400);
+  }
+
+  const contentLength = Number(upstream.headers.get('Content-Length') ?? '0');
+  if (Number.isFinite(contentLength) && contentLength > MAX_MEDIA_PROXY_BYTES) {
+    return jsonResponse({ error: 'Media file exceeds 25 MB limit.' }, 413);
+  }
+
+  const rawContentType = (upstream.headers.get('Content-Type') ?? '').toLowerCase();
+  const cleanTargetPath = fetchTarget.split('?')[0].toLowerCase();
+  const isOctetStreamWithMediaExt =
+    rawContentType.startsWith('application/octet-stream') &&
+    (cleanTargetPath.endsWith('.gif') ||
+      cleanTargetPath.endsWith('.webp') ||
+      cleanTargetPath.endsWith('.mp4') ||
+      cleanTargetPath.endsWith('.webm'));
+
+  if (
+    !rawContentType.startsWith('video/') &&
+    !rawContentType.startsWith('image/') &&
+    !isOctetStreamWithMediaExt
+  ) {
     return jsonResponse({ error: 'Upstream resource is not a valid image or video.' }, 415);
   }
 
   const headers = new Headers(upstream.headers);
+  if (isOctetStreamWithMediaExt) {
+    if (cleanTargetPath.endsWith('.gif')) headers.set('Content-Type', 'image/gif');
+    else if (cleanTargetPath.endsWith('.webp')) headers.set('Content-Type', 'image/webp');
+    else if (cleanTargetPath.endsWith('.mp4')) headers.set('Content-Type', 'video/mp4');
+    else if (cleanTargetPath.endsWith('.webm')) headers.set('Content-Type', 'video/webm');
+  }
   headers.set('Access-Control-Allow-Origin', '*');
   headers.set('Cache-Control', 'public, max-age=86400');
 
@@ -752,9 +888,10 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     return jsonResponse({ error: 'Missing required puzzle fields.' }, 400);
   }
 
+  const selfHost = new URL(request.url).hostname;
   const isDemo = body.mediaUrl.startsWith('demo://');
-  if (!isDemo && !isAllowedKlipyMediaUrl(body.mediaUrl)) {
-    return jsonResponse({ error: 'Media URL must be from Klipy CDN or a built-in demo.' }, 400);
+  if (!isDemo && !isSafePublicHttpsUrl(body.mediaUrl, selfHost)) {
+    return jsonResponse({ error: 'Media URL must be a valid HTTPS media URL or built-in demo.' }, 400);
   }
 
   const id = generateShortId(8);
@@ -766,11 +903,13 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
   const pieceCount = body.pieceCount === 48 ? 48 : 24;
 
   const safePreviewUrl =
-    body.previewUrl && (body.previewUrl.startsWith('demo://') || isAllowedKlipyMediaUrl(body.previewUrl))
+    body.previewUrl &&
+    (body.previewUrl.startsWith('demo://') || isSafePublicHttpsUrl(body.previewUrl, selfHost))
       ? body.previewUrl
       : body.mediaUrl;
   const safeThumbUrl =
-    body.thumbUrl && (body.thumbUrl.startsWith('demo://') || isAllowedKlipyMediaUrl(body.thumbUrl))
+    body.thumbUrl &&
+    (body.thumbUrl.startsWith('demo://') || isSafePublicHttpsUrl(body.thumbUrl, selfHost))
       ? body.thumbUrl
       : safePreviewUrl;
 
@@ -1428,7 +1567,84 @@ async function ensureDiscordEntryPointCommand(env: Env): Promise<EntryPointSyncS
       ).catch(() => {});
     };
 
+    const ensureMessageCommand = async () => {
+      const existingMsgCmd = commands.find(
+        (c) => c.type === 3 && c.name === MESSAGE_COMMAND_NAME
+      );
+      if (existingMsgCmd) {
+        const hasUserInstall =
+          Array.isArray(existingMsgCmd.integration_types) &&
+          existingMsgCmd.integration_types.includes(1);
+        const hasAllContexts =
+          Array.isArray(existingMsgCmd.contexts) &&
+          existingMsgCmd.contexts.includes(0) &&
+          existingMsgCmd.contexts.includes(2);
+        if (!userInstallEnabled || (hasUserInstall && hasAllContexts)) {
+          return;
+        }
+        if (appIntegrationTypes) {
+          await fetch(
+            `https://discord.com/api/v10/applications/${encodeURIComponent(
+              appId
+            )}/commands/${encodeURIComponent(existingMsgCmd.id)}`,
+            {
+              method: 'PATCH',
+              headers: {
+                Authorization: authHeader,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                integration_types: appIntegrationTypes,
+                contexts: [0, 1, 2],
+              }),
+            }
+          ).catch(() => {});
+        }
+        return;
+      }
+
+      // Note: Discord API v10 forbids the `description` field on MESSAGE (type 3) commands
+      const msgCmdPayload: Record<string, unknown> = {
+        name: MESSAGE_COMMAND_NAME,
+        type: 3,
+      };
+      if (userInstallEnabled && appIntegrationTypes) {
+        msgCmdPayload.integration_types = appIntegrationTypes;
+        msgCmdPayload.contexts = [0, 1, 2];
+      }
+      const res = await fetch(
+        `https://discord.com/api/v10/applications/${encodeURIComponent(appId)}/commands`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: authHeader,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(msgCmdPayload),
+        }
+      ).catch(() => null);
+
+      // Safe fallback if Discord rejected integration_types/contexts
+      if (res && !res.ok && Object.keys(msgCmdPayload).length > 2) {
+        await fetch(
+          `https://discord.com/api/v10/applications/${encodeURIComponent(appId)}/commands`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: authHeader,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              name: MESSAGE_COMMAND_NAME,
+              type: 3,
+            }),
+          }
+        ).catch(() => {});
+      }
+    };
+
     await ensureSlashCommand();
+    await ensureMessageCommand();
 
     const entryCmd = commands.find((c) => c.type === 4);
 
@@ -1639,7 +1855,8 @@ async function syncDiscordChannelScoreboard(
 
   // Show the actual GIF/image thumbnail inside the Discord embed when available
   const thumb = puzzle.thumbUrl || '';
-  if (thumb.startsWith('https://') && !thumb.endsWith('.mp4') && !thumb.endsWith('.webm')) {
+  const thumbPath = thumb.split('?')[0].toLowerCase();
+  if (thumb.startsWith('https://') && !thumbPath.endsWith('.mp4') && !thumbPath.endsWith('.webm')) {
     embed.thumbnail = { url: thumb };
   }
 
@@ -2440,6 +2657,464 @@ async function refreshStaleEndedChallengeCard(
   }
 }
 
+export interface DiscordAttachmentLike {
+  id?: string;
+  filename?: string;
+  title?: string;
+  description?: string;
+  content_type?: string;
+  url?: string;
+  proxy_url?: string;
+  width?: number;
+  height?: number;
+  size?: number;
+}
+
+export interface DiscordEmbedMediaLike {
+  url?: string;
+  proxy_url?: string;
+  width?: number;
+  height?: number;
+}
+
+export interface DiscordResolvedEmbed {
+  type?: string;
+  url?: string;
+  title?: string;
+  description?: string;
+  provider?: { name?: string };
+  image?: DiscordEmbedMediaLike;
+  thumbnail?: DiscordEmbedMediaLike;
+  video?: DiscordEmbedMediaLike;
+}
+
+export interface DiscordStickerItemLike {
+  id?: string;
+  name?: string;
+  format_type?: number;
+}
+
+export interface DiscordComponentLike {
+  type?: number;
+  components?: DiscordComponentLike[];
+  items?: Array<{
+    media?: {
+      url?: string;
+      proxy_url?: string;
+      content_type?: string;
+      width?: number;
+      height?: number;
+    };
+    description?: string;
+  }>;
+  media?: {
+    url?: string;
+    proxy_url?: string;
+    content_type?: string;
+    width?: number;
+    height?: number;
+  };
+}
+
+export interface DiscordResolvedMessage {
+  id?: string;
+  content?: string;
+  attachments?: DiscordAttachmentLike[];
+  embeds?: DiscordResolvedEmbed[];
+  sticker_items?: DiscordStickerItemLike[];
+  stickers?: DiscordStickerItemLike[];
+  components?: DiscordComponentLike[];
+  message_snapshots?: Array<{ message?: DiscordResolvedMessage }>;
+}
+
+const EPHEMERAL_MESSAGE_FLAG = 1 << 6; // 64 = EPHEMERAL
+
+function hasGifUrlPath(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.pathname.toLowerCase().endsWith('.gif')) return true;
+    if (parsed.searchParams.get('format')?.toLowerCase() === 'gif') return true;
+    return false;
+  } catch {
+    return rawUrl.split('?')[0].toLowerCase().endsWith('.gif');
+  }
+}
+
+function hasPlayableMediaExt(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  const clean = rawUrl.split('?')[0].toLowerCase();
+  return (
+    clean.endsWith('.mp4') ||
+    clean.endsWith('.webm') ||
+    clean.endsWith('.gif') ||
+    clean.endsWith('.webp')
+  );
+}
+
+function extractGiphyId(rawUrl?: string | null): string | null {
+  if (!rawUrl) return null;
+  const m =
+    rawUrl.match(/^https?:\/\/(?:www\.)?giphy\.com\/gifs\/(?:.*-)?([a-zA-Z0-9]{8,32})(?:[/?#]|$)/i) ??
+    rawUrl.match(/^https?:\/\/(?:www\.)?giphy\.com\/embed\/([a-zA-Z0-9]{8,32})(?:[/?#]|$)/i) ??
+    rawUrl.match(
+      /^https?:\/\/(?:media\d*|i)\.giphy\.com\/media\/(?:v1\.[^/]+\/)?([a-zA-Z0-9]{8,32})(?:[/.?#]|$)/i
+    );
+  return m ? m[1] : null;
+}
+
+function humanizeGifTitle(raw?: string | null, fallback = 'Discord GIF'): string {
+  if (!raw) return fallback;
+  const cleaned = raw
+    .replace(/\.(gifv?|mp4|webm|webp)$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || /^[0-9a-f]{14,}$/i.test(cleaned)) {
+    return fallback;
+  }
+  return cleaned.slice(0, 90);
+}
+
+function deriveTitleFromUrl(rawUrl?: string | null, fallback = 'Shared GIF'): string {
+  if (!rawUrl) return fallback;
+  try {
+    const parsed = new URL(rawUrl);
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    const last = segments[segments.length - 1] ?? '';
+    const withoutId = last.replace(/-\d+$/, '');
+    return humanizeGifTitle(decodeURIComponent(withoutId), fallback);
+  } catch {
+    return fallback;
+  }
+}
+
+async function resolveGifSharePageMeta(pageUrl: string): Promise<GifItem | null> {
+  try {
+    const parsed = new URL(pageUrl);
+    const host = parsed.hostname.toLowerCase();
+    const isKnownShareHost =
+      host === 'tenor.com' ||
+      host.endsWith('.tenor.com') ||
+      host === 'klipy.com' ||
+      host.endsWith('.klipy.com');
+    if (!isKnownShareHost) return null;
+
+    const res = await fetch(pageUrl, {
+      headers: {
+        Accept: 'text/html,application/xhtml+xml',
+        'User-Agent': 'Discordbot/2.0',
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(1200),
+    });
+    if (!res.ok) return null;
+    const html = (await res.text()).slice(0, 120_000);
+
+    const findMeta = (prop: string): string | null => {
+      const re1 = new RegExp(
+        `<meta[^>]+(?:property|name)=["']${prop}["'][^>]+content=["']([^"']+)["']`,
+        'i'
+      );
+      const re2 = new RegExp(
+        `<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${prop}["']`,
+        'i'
+      );
+      const val = re1.exec(html)?.[1] ?? re2.exec(html)?.[1] ?? null;
+      return val ? val.replace(/&amp;/g, '&').trim() : null;
+    };
+
+    const ogVideo = findMeta('og:video:secure_url') ?? findMeta('og:video:url') ?? findMeta('og:video');
+    const ogImage = findMeta('og:image:secure_url') ?? findMeta('og:image:url') ?? findMeta('og:image');
+    const ogWidth = Number(findMeta('og:video:width') ?? findMeta('og:image:width')) || 480;
+    const ogHeight = Number(findMeta('og:video:height') ?? findMeta('og:image:height')) || 360;
+    const ogTitle = findMeta('og:title');
+
+    const validVideo = ogVideo && isSafePublicHttpsUrl(ogVideo) && hasPlayableMediaExt(ogVideo) ? ogVideo : null;
+    const validGifImg = ogImage && isSafePublicHttpsUrl(ogImage) && hasGifUrlPath(ogImage) ? ogImage : null;
+    const validThumb = ogImage && isSafePublicHttpsUrl(ogImage) ? ogImage : null;
+
+    const mediaUrl = validVideo ?? validGifImg;
+    if (!mediaUrl) return null;
+
+    return {
+      id: `msg-${generateShortId(6)}`,
+      title: humanizeGifTitle(ogTitle, deriveTitleFromUrl(pageUrl)),
+      mediaUrl,
+      previewUrl: validGifImg ?? mediaUrl,
+      thumbUrl: validGifImg ?? validThumb ?? mediaUrl,
+      width: Math.max(64, Math.min(2048, ogWidth)),
+      height: Math.max(64, Math.min(2048, ogHeight)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function extractGifFromComponents(components?: DiscordComponentLike[]): GifItem | null {
+  if (!Array.isArray(components)) return null;
+  for (const comp of components) {
+    const candidates = [
+      ...(comp.media ? [{ media: comp.media, description: undefined }] : []),
+      ...(Array.isArray(comp.items) ? comp.items : []),
+    ];
+    for (const item of candidates) {
+      const m = item.media;
+      if (!m) continue;
+      const ct = (m.content_type || '').toLowerCase().split(';')[0].trim();
+      const isGif = ct === 'image/gif' || hasGifUrlPath(m.url) || hasGifUrlPath(m.proxy_url);
+      if (!isGif) continue;
+      const bestUrl =
+        (m.url && isSafePublicHttpsUrl(m.url) ? m.url : null) ??
+        (m.proxy_url && isSafePublicHttpsUrl(m.proxy_url) ? m.proxy_url : null);
+      if (!bestUrl) continue;
+      return {
+        id: `msg-${generateShortId(6)}`,
+        title: humanizeGifTitle(item.description, deriveTitleFromUrl(bestUrl, 'Discord GIF')),
+        mediaUrl: bestUrl,
+        previewUrl: bestUrl,
+        thumbUrl: bestUrl,
+        width: Math.max(64, Math.min(2048, Number(m.width) || 480)),
+        height: Math.max(64, Math.min(2048, Number(m.height) || 360)),
+      };
+    }
+    if (Array.isArray(comp.components)) {
+      const nested = extractGifFromComponents(comp.components);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+async function extractGifFromSingleMessage(
+  msg: DiscordResolvedMessage | null | undefined
+): Promise<GifItem | null> {
+  if (!msg) return null;
+
+  // 1. Uploaded GIF attachments from disk
+  if (Array.isArray(msg.attachments)) {
+    for (const att of msg.attachments) {
+      const ct = (att.content_type || '').toLowerCase().split(';')[0].trim();
+      const isGif =
+        ct === 'image/gif' ||
+        (att.filename ? att.filename.toLowerCase().endsWith('.gif') : false) ||
+        hasGifUrlPath(att.url) ||
+        hasGifUrlPath(att.proxy_url);
+      if (!isGif) continue;
+
+      const mediaUrl =
+        (att.url && isSafePublicHttpsUrl(att.url) ? att.url : null) ??
+        (att.proxy_url && isSafePublicHttpsUrl(att.proxy_url) ? att.proxy_url : null);
+      if (!mediaUrl) continue;
+
+      return {
+        id: att.id ? `att-${att.id}` : `att-${generateShortId(6)}`,
+        title: humanizeGifTitle(att.title || att.description || att.filename, 'Uploaded GIF'),
+        mediaUrl,
+        previewUrl: mediaUrl,
+        thumbUrl: mediaUrl,
+        width: Math.max(64, Math.min(2048, Number(att.width) || 480)),
+        height: Math.max(64, Math.min(2048, Number(att.height) || 360)),
+      };
+    }
+  }
+
+  // 2. Discord Components v2 (Media Gallery / Thumbnail items)
+  const compGif = extractGifFromComponents(msg.components);
+  if (compGif) return compGif;
+
+  // 3. Discord GIF Stickers (format_type === 4 is GIF)
+  const stickers = [
+    ...(Array.isArray(msg.sticker_items) ? msg.sticker_items : []),
+    ...(Array.isArray(msg.stickers) ? msg.stickers : []),
+  ];
+  for (const st of stickers) {
+    if (st.format_type === 4 && st.id && /^\d+$/.test(st.id)) {
+      const stickerUrl = `https://media.discordapp.net/stickers/${st.id}.gif?size=320`;
+      return {
+        id: `stk-${st.id}`,
+        title: humanizeGifTitle(st.name, 'Sticker GIF'),
+        mediaUrl: stickerUrl,
+        previewUrl: stickerUrl,
+        thumbUrl: stickerUrl,
+        width: 320,
+        height: 320,
+      };
+    }
+  }
+
+  // 4. Unfurled Discord embeds (Tenor / Giphy / Klipy / Imgur gifv, or direct .gif image embeds)
+  if (Array.isArray(msg.embeds)) {
+    for (const emb of msg.embeds) {
+      if (emb.type === 'gifv') {
+        const giphyId =
+          extractGiphyId(emb.url) ??
+          extractGiphyId(emb.video?.url) ??
+          extractGiphyId(emb.thumbnail?.url);
+
+        const directVideo =
+          emb.video?.url &&
+          isSafePublicHttpsUrl(emb.video.url) &&
+          hasPlayableMediaExt(emb.video.url)
+            ? emb.video.url
+            : null;
+        const proxiedVideo =
+          emb.video?.proxy_url && isSafePublicHttpsUrl(emb.video.proxy_url)
+            ? emb.video.proxy_url
+            : null;
+        const giphyMp4 = giphyId ? `https://media.giphy.com/media/${giphyId}/giphy.mp4` : null;
+
+        const rawThumb =
+          (giphyId ? `https://media.giphy.com/media/${giphyId}/giphy.gif` : null) ??
+          (emb.thumbnail?.url && isSafePublicHttpsUrl(emb.thumbnail.url)
+            ? emb.thumbnail.url
+            : null) ??
+          (emb.thumbnail?.proxy_url && isSafePublicHttpsUrl(emb.thumbnail.proxy_url)
+            ? emb.thumbnail.proxy_url
+            : null);
+
+        const mediaUrl =
+          directVideo ??
+          proxiedVideo ??
+          giphyMp4 ??
+          (rawThumb && hasGifUrlPath(rawThumb) ? rawThumb : null);
+        if (!mediaUrl) continue;
+
+        const thumbClean = (rawThumb || '').split('?')[0].toLowerCase();
+        const isAnimatedThumb = thumbClean.endsWith('.gif') || thumbClean.endsWith('.webp');
+        const previewUrl = isAnimatedThumb && rawThumb ? rawThumb : mediaUrl;
+        const thumbUrl = rawThumb ?? previewUrl;
+
+        const width = Number(emb.video?.width || emb.thumbnail?.width) || 480;
+        const height = Number(emb.video?.height || emb.thumbnail?.height) || 360;
+
+        return {
+          id: `gifv-${generateShortId(6)}`,
+          title: humanizeGifTitle(
+            emb.title,
+            deriveTitleFromUrl(emb.url || mediaUrl, emb.provider?.name ? `${emb.provider.name} GIF` : 'Shared GIF')
+          ),
+          mediaUrl,
+          previewUrl,
+          thumbUrl,
+          width: Math.max(64, Math.min(2048, width)),
+          height: Math.max(64, Math.min(2048, height)),
+        };
+      }
+
+      // Direct .gif image or .gif thumbnail in image/rich/link embeds
+      const imgCandidates = [
+        { media: emb.image, fallbackUrl: emb.type === 'image' ? emb.url : undefined },
+        { media: emb.thumbnail, fallbackUrl: emb.type === 'image' ? emb.url : undefined },
+      ];
+      for (const cand of imgCandidates) {
+        const m = cand.media;
+        const isGif =
+          hasGifUrlPath(m?.url) ||
+          hasGifUrlPath(m?.proxy_url) ||
+          hasGifUrlPath(cand.fallbackUrl);
+        if (!isGif) continue;
+
+        const gifUrl =
+          (m?.url && isSafePublicHttpsUrl(m.url) && hasGifUrlPath(m.url) ? m.url : null) ??
+          (m?.proxy_url && isSafePublicHttpsUrl(m.proxy_url) ? m.proxy_url : null) ??
+          (m?.url && isSafePublicHttpsUrl(m.url) ? m.url : null) ??
+          (cand.fallbackUrl && isSafePublicHttpsUrl(cand.fallbackUrl) ? cand.fallbackUrl : null);
+        if (!gifUrl) continue;
+
+        return {
+          id: `emb-${generateShortId(6)}`,
+          title: humanizeGifTitle(emb.title, deriveTitleFromUrl(gifUrl, 'Shared GIF')),
+          mediaUrl: gifUrl,
+          previewUrl: gifUrl,
+          thumbUrl: gifUrl,
+          width: Math.max(64, Math.min(2048, Number(m?.width) || 480)),
+          height: Math.max(64, Math.min(2048, Number(m?.height) || 360)),
+        };
+      }
+    }
+  }
+
+  // 5. Raw links in message content (e.g. suppressed embeds <https://...> or not-yet-unfurled links)
+  if (typeof msg.content === 'string' && msg.content.includes('https://')) {
+    const rawMatches = msg.content.match(/https:\/\/[^\s<>)"']+/gi) ?? [];
+    for (const rawMatch of rawMatches.slice(0, 5)) {
+      const candidate = rawMatch.replace(/[.,!?;:\]]+$/, '');
+      if (!isSafePublicHttpsUrl(candidate)) continue;
+
+      if (hasGifUrlPath(candidate)) {
+        return {
+          id: `url-${generateShortId(6)}`,
+          title: deriveTitleFromUrl(candidate, 'Linked GIF'),
+          mediaUrl: candidate,
+          previewUrl: candidate,
+          thumbUrl: candidate,
+          width: 480,
+          height: 360,
+        };
+      }
+
+      const imgurGifv = candidate.match(
+        /^https:\/\/(?:i\.)?imgur\.com\/([a-zA-Z0-9]+)\.gifv(?:\?.*)?$/i
+      );
+      if (imgurGifv) {
+        const imgurId = imgurGifv[1];
+        const mp4 = `https://i.imgur.com/${imgurId}.mp4`;
+        const gif = `https://i.imgur.com/${imgurId}.gif`;
+        return {
+          id: `imgur-${imgurId}`,
+          title: 'Imgur GIF',
+          mediaUrl: mp4,
+          previewUrl: mp4,
+          thumbUrl: gif,
+          width: 480,
+          height: 360,
+        };
+      }
+
+      const giphyId = extractGiphyId(candidate);
+      if (giphyId) {
+        const mp4 = `https://media.giphy.com/media/${giphyId}/giphy.mp4`;
+        const gif = `https://media.giphy.com/media/${giphyId}/giphy.gif`;
+        return {
+          id: `giphy-${giphyId}`,
+          title: deriveTitleFromUrl(candidate, 'Giphy GIF'),
+          mediaUrl: mp4,
+          previewUrl: gif,
+          thumbUrl: gif,
+          width: 480,
+          height: 360,
+        };
+      }
+
+      const resolvedShare = await resolveGifSharePageMeta(candidate);
+      if (resolvedShare) {
+        return resolvedShare;
+      }
+    }
+  }
+
+  return null;
+}
+
+export async function extractGifFromDiscordMessage(
+  msg: DiscordResolvedMessage | null | undefined
+): Promise<GifItem | null> {
+  if (!msg) return null;
+  const direct = await extractGifFromSingleMessage(msg);
+  if (direct) return direct;
+
+  // Check forwarded message snapshots if present
+  if (Array.isArray(msg.message_snapshots)) {
+    for (const snap of msg.message_snapshots) {
+      const fromSnap = await extractGifFromSingleMessage(snap?.message);
+      if (fromSnap) return fromSnap;
+    }
+  }
+
+  return null;
+}
+
 async function handleDiscordInteraction(
   request: Request,
   env: Env,
@@ -2466,7 +3141,15 @@ async function handleDiscordInteraction(
     };
     member?: { user?: { id?: string } };
     user?: { id?: string };
-    data?: { type?: number; name?: string; custom_id?: string };
+    data?: {
+      type?: number;
+      name?: string;
+      custom_id?: string;
+      target_id?: string;
+      resolved?: {
+        messages?: Record<string, DiscordResolvedMessage>;
+      };
+    };
   };
 
   // Type 1: PING (Discord endpoint verification)
@@ -2478,6 +3161,74 @@ async function handleDiscordInteraction(
   const channelId = interaction.channel_id ?? '';
   const interactionToken = interaction.token?.trim() ?? '';
   const sourceMessageId = interaction.message?.id?.trim() || null;
+
+  // Type 2 + Command Type 3 (MESSAGE context menu: "Create puzzle from this GIF")
+  if (
+    interaction.type === 2 &&
+    (interaction.data?.type === 3 || interaction.data?.name === MESSAGE_COMMAND_NAME)
+  ) {
+    const targetId = interaction.data?.target_id ?? '';
+    const targetMessage = targetId ? interaction.data?.resolved?.messages?.[targetId] : null;
+    const extractedGif = await extractGifFromDiscordMessage(targetMessage);
+
+    if (!extractedGif) {
+      return jsonResponse({
+        type: 4,
+        data: {
+          content:
+            '❌ No GIF found in that message. Right-click a message with an uploaded GIF or a GIF link and choose **Create puzzle from this GIF**!',
+          flags: EPHEMERAL_MESSAGE_FLAG,
+        },
+      });
+    }
+
+    if (userId && interactionToken) {
+      const now = Date.now();
+      try {
+        await saveInteractionSession(env, {
+          userId,
+          channelId: channelId || 'any',
+          interactionToken,
+          interactionType: 2,
+          sourceMessageId: null,
+          createdAt: now,
+          expiresAt: now + INTERACTION_TOKEN_TTL_MS,
+        });
+      } catch (err) {
+        console.error('Failed to save interaction session:', err);
+      }
+    }
+
+    if (userId) {
+      const now = Date.now();
+      const chKey = channelId || 'any';
+      try {
+        if (env.DB) {
+          await ensureDbSchema(env.DB);
+          await env.DB.prepare('DELETE FROM pending_launches WHERE user_id = ?')
+            .bind(userId)
+            .run();
+          await env.DB.prepare(
+            `INSERT INTO pending_launches (user_id, channel_id, puzzle_id, gif_json, created_at)
+             VALUES (?, ?, ?, ?, ?)`
+          )
+            .bind(userId, chKey, '', JSON.stringify(extractedGif), now)
+            .run();
+        } else {
+          memoryPendingLaunches.set(userId, {
+            puzzleId: null,
+            customGif: extractedGif,
+            createdAt: now,
+          });
+        }
+      } catch (err) {
+        console.error('Failed to store pending GIF launch:', err);
+      }
+    }
+
+    // Type 12: LAUNCH_ACTIVITY — opens GIF Puzzle directly on the custom GIF preview screen!
+    return jsonResponse({ type: 12 });
+  }
 
   // Store the 15-minute interaction token so the app can silently post/edit a challenge card later
   // even on servers or DMs where the bot user is not installed (User-Installed APP_HANDLER flow)
@@ -2512,13 +3263,13 @@ async function handleDiscordInteraction(
             .bind(userId)
             .run();
           await env.DB.prepare(
-            `INSERT INTO pending_launches (user_id, channel_id, puzzle_id, created_at)
-             VALUES (?, ?, ?, ?)`
+            `INSERT INTO pending_launches (user_id, channel_id, puzzle_id, gif_json, created_at)
+             VALUES (?, ?, ?, ?, ?)`
           )
-            .bind(userId, chKey, puzzleId, now)
+            .bind(userId, chKey, puzzleId, null, now)
             .run();
         } else {
-          memoryPendingLaunches.set(userId, { puzzleId, createdAt: now });
+          memoryPendingLaunches.set(userId, { puzzleId, customGif: null, createdAt: now });
         }
       } catch (err) {
         console.error('Failed to store pending launch:', err);
@@ -2549,7 +3300,7 @@ async function handleConsumePendingLaunch(request: Request, env: Env): Promise<R
   const queryUserId = url.searchParams.get('userId')?.trim() ?? '';
   const user = await authenticateRequest(request, env, { userId: queryUserId });
   if (!user) {
-    return jsonResponse({ puzzleId: null }, 401);
+    return jsonResponse({ puzzleId: null, customGif: null }, 401);
   }
   const userId = user.id;
 
@@ -2560,21 +3311,24 @@ async function handleConsumePendingLaunch(request: Request, env: Env): Promise<R
     const entry = memoryPendingLaunches.get(userId);
     memoryPendingLaunches.delete(userId);
     if (!entry || entry.createdAt < cutoff) {
-      return jsonResponse({ puzzleId: null });
+      return jsonResponse({ puzzleId: null, customGif: null });
     }
-    return jsonResponse({ puzzleId: entry.puzzleId });
+    return jsonResponse({
+      puzzleId: entry.puzzleId || null,
+      customGif: entry.customGif ?? null,
+    });
   }
 
   await ensureDbSchema(env.DB);
   const row = (await env.DB.prepare(
-    `SELECT puzzle_id AS puzzleId, created_at AS createdAt
+    `SELECT puzzle_id AS puzzleId, gif_json AS gifJson, created_at AS createdAt
      FROM pending_launches
      WHERE user_id = ?
      ORDER BY created_at DESC
      LIMIT 1`
   )
     .bind(userId)
-    .first()) as { puzzleId: string; createdAt: number } | null;
+    .first()) as { puzzleId: string; gifJson?: string | null; createdAt: number } | null;
 
   if (row) {
     await env.DB.prepare('DELETE FROM pending_launches WHERE user_id = ?')
@@ -2583,11 +3337,25 @@ async function handleConsumePendingLaunch(request: Request, env: Env): Promise<R
   }
 
   if (!row || row.createdAt < cutoff) {
-    return jsonResponse({ puzzleId: null });
+    return jsonResponse({ puzzleId: null, customGif: null });
   }
 
-  return jsonResponse({ puzzleId: row.puzzleId });
+  let customGif: GifItem | null = null;
+  if (row.gifJson) {
+    try {
+      customGif = JSON.parse(row.gifJson) as GifItem;
+    } catch {
+      customGif = null;
+    }
+  }
+
+  return jsonResponse({
+    puzzleId: row.puzzleId || null,
+    customGif,
+  });
 }
+
+export { isSafePublicHttpsUrl };
 
 export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
@@ -2645,7 +3413,7 @@ export default {
         }
 
         if (path === '/api/media' && request.method === 'GET') {
-          return await handleMediaProxy(request);
+          return await handleMediaProxy(request, env);
         }
 
         if (path === '/api/puzzles' && request.method === 'POST') {

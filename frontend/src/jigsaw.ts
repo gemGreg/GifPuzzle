@@ -1,4 +1,5 @@
 import { createDemoAnimator, type DemoAnimator } from './demoGifs';
+import { decodeGifFramesFallback } from './gifDecoder';
 import {
   generateOrganicPuzzle,
   type BBox,
@@ -331,6 +332,21 @@ export class ClassicGifJigsaw {
     }
   }
 
+  private getCleanTargetPath(url: string): string {
+    try {
+      const parsed = new URL(url, window.location.origin);
+      const rawTarget = parsed.searchParams.get('url') || parsed.pathname;
+      return rawTarget.split('?')[0].toLowerCase();
+    } catch {
+      return url.split('?')[0].toLowerCase();
+    }
+  }
+
+  private isVideoUrl(url: string): boolean {
+    const clean = this.getCleanTargetPath(url);
+    return clean.endsWith('.mp4') || clean.endsWith('.webm');
+  }
+
   private initMediaAndBoard(): void {
     if (this.mediaSrc.startsWith('demo://')) {
       this.demoAnimator = createDemoAnimator(
@@ -344,11 +360,11 @@ export class ClassicGifJigsaw {
       return;
     }
 
-    const animSrc = this.callbacks.animatedImageSrc;
-    const ImageDecoderCtor = (
-      window as unknown as { ImageDecoder?: ImageDecoderCtorLike }
-    ).ImageDecoder;
-    if (animSrc && ImageDecoderCtor) {
+    const animSrc =
+      this.callbacks.animatedImageSrc || (!this.isVideoUrl(this.mediaSrc) ? this.mediaSrc : null);
+    const ImageDecoderCtor =
+      (window as unknown as { ImageDecoder?: ImageDecoderCtorLike }).ImageDecoder ?? null;
+    if (animSrc) {
       void this.tryLoadAnimatedImage(animSrc, ImageDecoderCtor);
       return;
     }
@@ -356,131 +372,218 @@ export class ClassicGifJigsaw {
     this.initVideoMedia();
   }
 
-  private getAnimatedMime(url: string): 'image/gif' | 'image/webp' | null {
-    try {
-      const parsed = new URL(url, window.location.origin);
-      const rawTarget = parsed.searchParams.get('url') || parsed.pathname;
-      const clean = rawTarget.split('?')[0].toLowerCase();
-      if (clean.endsWith('.gif')) return 'image/gif';
-      if (clean.endsWith('.webp')) return 'image/webp';
-    } catch {
-      const clean = url.split('?')[0].toLowerCase();
-      if (clean.endsWith('.gif')) return 'image/gif';
-      if (clean.endsWith('.webp')) return 'image/webp';
-    }
+  private getAnimatedMime(url: string, contentType?: string | null): 'image/gif' | 'image/webp' | null {
+    const ct = (contentType || '').split(';')[0].trim().toLowerCase();
+    if (ct === 'image/gif') return 'image/gif';
+    if (ct === 'image/webp') return 'image/webp';
+    const clean = this.getCleanTargetPath(url);
+    if (clean.endsWith('.gif')) return 'image/gif';
+    if (clean.endsWith('.webp')) return 'image/webp';
     return null;
+  }
+
+  private hasGifMagicBytes(buffer: ArrayBuffer): boolean {
+    if (buffer.byteLength < 6) return false;
+    const b = new Uint8Array(buffer, 0, 6);
+    const hdr = String.fromCharCode(b[0], b[1], b[2], b[3], b[4], b[5]);
+    return hdr === 'GIF87a' || hdr === 'GIF89a';
+  }
+
+  private finishWithDecodedFrames(frames: DecodedImageFrame[]): boolean {
+    if (frames.length === 0) return false;
+    let totalMs = 0;
+    for (const f of frames) {
+      totalMs += Math.max(20, f.durationMs || 100);
+    }
+    // Sync puzzle aspect ratio if decoded GIF differs significantly from placeholder dimensions
+    const first = frames[0].canvas;
+    if (first.width > 0 && first.height > 0) {
+      const wasLandscape = this.puzzle.width >= this.puzzle.height;
+      const nowLandscape = first.width >= first.height;
+      this.puzzle.width = first.width;
+      this.puzzle.height = first.height;
+      if (wasLandscape !== nowLandscape) {
+        const is48 = this.puzzle.pieceCount === 48;
+        this.cols = nowLandscape ? (is48 ? 8 : 6) : is48 ? 6 : 4;
+        this.rows = nowLandscape ? (is48 ? 6 : 4) : is48 ? 8 : 6;
+      }
+    }
+    this.animatedFrames = frames;
+    this.animatedTotalMs = totalMs;
+    this.animatedStartMs = performance.now();
+    this.setupBoard(true);
+    this.startLoop();
+    this.callbacks.onReady?.();
+    return true;
   }
 
   private async tryLoadAnimatedImage(
     url: string,
-    ImageDecoderCtor: ImageDecoderCtorLike
+    ImageDecoderCtor: ImageDecoderCtorLike | null
   ): Promise<void> {
-    const mime = this.getAnimatedMime(url);
-    if (!mime) {
-      this.initVideoMedia();
-      return;
-    }
+    const hasVideoBackup = this.isVideoUrl(this.mediaSrc);
+    const minFramesRequired = hasVideoBackup ? 2 : 1;
 
     let decoder: ImageDecoderLike | null = null;
-    try {
-      const supported = await ImageDecoderCtor.isTypeSupported(mime);
-      if (!supported || this.destroyed) {
-        if (!this.destroyed) this.initVideoMedia();
-        return;
-      }
+    let fetchedBuffer: ArrayBuffer | null = null;
+    let detectedContentType: string | null = null;
 
+    try {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.arrayBuffer();
-      if (this.destroyed) return;
-
-      decoder = new ImageDecoderCtor({ data, type: mime });
-      await decoder.tracks.ready;
-      const track = decoder.tracks.selectedTrack;
-      const frameCount = Math.max(0, track?.frameCount ?? 0);
-      if (frameCount < 2) {
-        decoder.close();
-        decoder = null;
+      detectedContentType = res.headers.get('Content-Type');
+      const ctClean = (detectedContentType || '').split(';')[0].trim().toLowerCase();
+      if (ctClean.startsWith('video/')) {
         if (!this.destroyed) this.initVideoMedia();
         return;
       }
 
-      const maxFrames = 60;
-      const step = Math.ceil(frameCount / maxFrames);
-      const maxDim = 420;
-      const frames: DecodedImageFrame[] = [];
-      let totalMs = 0;
+      fetchedBuffer = await res.arrayBuffer();
+      if (this.destroyed) return;
 
-      for (let i = 0; i < frameCount; i += step) {
-        if (this.destroyed) {
-          decoder.close();
-          for (const f of frames) {
-            f.canvas.width = 0;
-            f.canvas.height = 0;
+      const isGifBytes = this.hasGifMagicBytes(fetchedBuffer);
+      const mime = isGifBytes
+        ? 'image/gif'
+        : this.getAnimatedMime(url, detectedContentType);
+
+      if (mime && ImageDecoderCtor) {
+        const supported = await ImageDecoderCtor.isTypeSupported(mime);
+        if (supported && !this.destroyed) {
+          // Pass a copy of the buffer in case ImageDecoder detaches/transfers it, keeping fetchedBuffer for pure-JS fallback
+          decoder = new ImageDecoderCtor({ data: fetchedBuffer.slice(0), type: mime });
+          await decoder.tracks.ready;
+          const track = decoder.tracks.selectedTrack;
+          const frameCount = Math.max(0, track?.frameCount ?? 0);
+
+          if (frameCount >= minFramesRequired) {
+            const maxFrames = 60;
+            const step = Math.max(1, Math.ceil(frameCount / maxFrames));
+            const maxDim = 420;
+            const frames: DecodedImageFrame[] = [];
+
+            for (let i = 0; i < frameCount; i += step) {
+              if (this.destroyed) {
+                decoder.close();
+                for (const f of frames) {
+                  f.canvas.width = 0;
+                  f.canvas.height = 0;
+                }
+                return;
+              }
+              const decoded = await decoder.decode({ frameIndex: i });
+              const img = decoded.image;
+              const srcW = Math.max(1, img.displayWidth || this.puzzle.width || 420);
+              const srcH = Math.max(1, img.displayHeight || this.puzzle.height || 315);
+              const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+              const w = Math.max(1, Math.round(srcW * scale));
+              const h = Math.max(1, Math.round(srcH * scale));
+
+              const c = document.createElement('canvas');
+              c.width = w;
+              c.height = h;
+              const cctx = c.getContext('2d');
+              cctx?.drawImage(img, 0, 0, w, h);
+
+              const rawDurationUs =
+                typeof img.duration === 'number' && img.duration > 0 ? img.duration : 100_000;
+              const durationMs = Math.max(20, Math.round(rawDurationUs / 1000)) * step;
+              img.close();
+
+              frames.push({ canvas: c, durationMs });
+            }
+
+            decoder.close();
+            decoder = null;
+
+            if (this.destroyed) {
+              for (const f of frames) {
+                f.canvas.width = 0;
+                f.canvas.height = 0;
+              }
+              return;
+            }
+
+            if (frames.length >= minFramesRequired && this.finishWithDecodedFrames(frames)) {
+              return;
+            }
+            for (const f of frames) {
+              f.canvas.width = 0;
+              f.canvas.height = 0;
+            }
+          } else {
+            decoder.close();
+            decoder = null;
           }
-          return;
         }
-        const decoded = await decoder.decode({ frameIndex: i });
-        const img = decoded.image;
-        const srcW = Math.max(1, img.displayWidth || this.puzzle.width || 420);
-        const srcH = Math.max(1, img.displayHeight || this.puzzle.height || 315);
-        const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
-        const w = Math.max(1, Math.round(srcW * scale));
-        const h = Math.max(1, Math.round(srcH * scale));
-
-        const c = document.createElement('canvas');
-        c.width = w;
-        c.height = h;
-        const cctx = c.getContext('2d');
-        cctx?.drawImage(img, 0, 0, w, h);
-
-        const rawDurationUs = typeof img.duration === 'number' && img.duration > 0 ? img.duration : 100_000;
-        const durationMs = Math.max(20, Math.round(rawDurationUs / 1000)) * step;
-        img.close();
-
-        frames.push({ canvas: c, durationMs });
-        totalMs += durationMs;
       }
-
-      decoder.close();
-      decoder = null;
-
-      if (this.destroyed) {
-        for (const f of frames) {
-          f.canvas.width = 0;
-          f.canvas.height = 0;
-        }
-        return;
-      }
-
-      if (frames.length < 2 || totalMs <= 0) {
-        for (const f of frames) {
-          f.canvas.width = 0;
-          f.canvas.height = 0;
-        }
-        this.initVideoMedia();
-        return;
-      }
-
-      this.animatedFrames = frames;
-      this.animatedTotalMs = totalMs;
-      this.animatedStartMs = performance.now();
-      this.setupBoard(true);
-      this.startLoop();
-      this.callbacks.onReady?.();
     } catch {
       try {
         decoder?.close();
       } catch {
         // Ignore close error
       }
-      if (!this.destroyed) {
-        this.initVideoMedia();
+      decoder = null;
+    }
+
+    if (this.destroyed) return;
+
+    // Pure-JS GIF87a/GIF89a fallback (e.g. older iOS Safari/WebViews without ImageDecoder)
+    if (fetchedBuffer && this.hasGifMagicBytes(fetchedBuffer)) {
+      try {
+        const fallbackFrames = decodeGifFramesFallback(fetchedBuffer, {
+          maxFrames: 60,
+          maxDim: 420,
+        });
+        if (
+          !this.destroyed &&
+          fallbackFrames.length >= minFramesRequired &&
+          this.finishWithDecodedFrames(fallbackFrames)
+        ) {
+          return;
+        }
+        for (const f of fallbackFrames) {
+          f.canvas.width = 0;
+          f.canvas.height = 0;
+        }
+      } catch {
+        // Fall through
       }
+    }
+
+    if (this.destroyed) return;
+
+    if (hasVideoBackup) {
+      this.initVideoMedia();
+    } else {
+      this.initStaticImageFallback(url);
     }
   }
 
-  private initVideoMedia(): void {
+  private initStaticImageFallback(url: string): void {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (this.destroyed) return;
+      const srcW = Math.max(1, img.naturalWidth || this.puzzle.width || 420);
+      const srcH = Math.max(1, img.naturalHeight || this.puzzle.height || 315);
+      const scale = Math.min(1, 420 / Math.max(srcW, srcH));
+      const w = Math.max(1, Math.round(srcW * scale));
+      const h = Math.max(1, Math.round(srcH * scale));
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      c.getContext('2d')?.drawImage(img, 0, 0, w, h);
+      this.finishWithDecodedFrames([{ canvas: c, durationMs: 1000 }]);
+    };
+    img.onerror = () => {
+      if (!this.destroyed) {
+        this.initVideoMedia(true);
+      }
+    };
+    img.src = url;
+  }
+
+  private initVideoMedia(finalAttempt = false): void {
     const video = document.createElement('video');
     video.crossOrigin = 'anonymous';
     video.loop = true;
@@ -497,6 +600,17 @@ export class ClassicGifJigsaw {
 
     const onLoaded = () => {
       if (this.destroyed) return;
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        const wasLandscape = this.puzzle.width >= this.puzzle.height;
+        const nowLandscape = video.videoWidth >= video.videoHeight;
+        this.puzzle.width = video.videoWidth;
+        this.puzzle.height = video.videoHeight;
+        if (wasLandscape !== nowLandscape) {
+          const is48 = this.puzzle.pieceCount === 48;
+          this.cols = nowLandscape ? (is48 ? 8 : 6) : is48 ? 6 : 4;
+          this.rows = nowLandscape ? (is48 ? 6 : 4) : is48 ? 8 : 6;
+        }
+      }
       video.play().catch(() => {
         // Retry on first pointer interaction if autoplay is blocked
       });
@@ -509,9 +623,12 @@ export class ClassicGifJigsaw {
     video.addEventListener(
       'error',
       () => {
-        if (!this.destroyed) {
-          this.callbacks.onError?.('Could not load the animated GIF media.');
+        if (this.destroyed) return;
+        if (!finalAttempt && !this.isVideoUrl(this.mediaSrc)) {
+          this.initStaticImageFallback(this.mediaSrc);
+          return;
         }
+        this.callbacks.onError?.('Could not load the animated GIF media.');
       },
       { once: true }
     );

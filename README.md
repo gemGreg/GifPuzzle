@@ -7,13 +7,14 @@ A classic **24-piece** or **48-piece** animated GIF jigsaw puzzle built as a **D
 - **Live synchronized animation:** Slices the playing MP4/WebM loop at 60 FPS on HTML5 Canvas with high-DPI touch & mouse dragging and classic free-form group snapping.
 - **3–2–1–GO countdown:** Full-screen countdown before pieces unlock and the timer starts.
 - **Klipy live GIF search:** Search-as-you-type with relevance filtering, pagination, and a 2-column mobile grid.
+- **"Create puzzle from this GIF" Message Action:** Right-click (or long-press) any Discord message → **Apps → Create puzzle from this GIF** to turn an uploaded `.gif` attachment or GIF link (Tenor, Giphy, Klipy, Imgur, direct `.gif` URL) into a 24-piece or 48-piece channel challenge (or receive a private ephemeral notice if the message contains no GIF).
 - **24-hour Channel Challenges & Wordle-style Silent Scoreboard:**
   - **Silent launch (`APP_HANDLER`):** Opening GIF Puzzle launches the Activity silently (`LAUNCH_ACTIVITY`, callback type `12`) without spamming chat.
   - **On-demand `@silent` challenge card:** Nothing is posted to chat until a player solves a GIF and clicks **🏆 Open Challenge in Chat**, which posts a single `@silent` (`SUPPRESS_NOTIFICATIONS`) embed with the animated GIF thumbnail, Top 5 leaderboard, and a clickable **🧩 Solve This GIF** button — working both with the Bot installed and in User-Installed servers/DMs via 15-minute Interaction Webhooks.
   - When new players solve or improve their score, the scoreboard message updates in place (or reposts `@silent` at the bottom if ≥10 newer messages have appeared in bot-enabled channels).
   - Returning players jump straight to their completed GIF + ranking with a **Play again to improve score** button.
   - Challenge authors can end their own challenge early (with a confirmation dialog).
-- **Security:** HMAC-SHA256 signed Discord session tokens, Ed25519 signature verification on Discord interactions, server-side solve-time verification, and strict Klipy CDN allowlist on the media proxy.
+- **Security:** HMAC-SHA256 signed Discord session tokens, Ed25519 signature verification on Discord interactions, server-side solve-time verification, and SSRF-safe HTTPS media proxy with Discord CDN attachment URL refresh.
 
 ---
 

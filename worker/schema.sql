@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS pending_launches (
   user_id TEXT NOT NULL,
   channel_id TEXT NOT NULL,
   puzzle_id TEXT NOT NULL,
+  gif_json TEXT,
   created_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, channel_id)
 );

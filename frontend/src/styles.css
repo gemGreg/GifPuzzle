@@ -855,3 +855,104 @@ input {
   padding: 48px 16px;
   font-size: 14px;
 }
+
+/* Custom GIF Preview Screen (launched via Discord Message -> Apps -> Create puzzle from this GIF) */
+.custom-gif-stage {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 16px max(20px, env(safe-area-inset-bottom));
+}
+
+.custom-gif-card {
+  width: 100%;
+  max-width: 460px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 20px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.custom-gif-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: center;
+}
+
+.custom-gif-header h2 {
+  margin: 0;
+  font-size: 19px;
+}
+
+.custom-gif-header p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.custom-gif-preview {
+  width: 100%;
+  max-height: min(44vh, 300px);
+  min-height: 160px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-outer);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.custom-gif-preview img,
+.custom-gif-preview video,
+.custom-gif-preview canvas {
+  max-width: 100%;
+  max-height: min(44vh, 300px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+}
+
+.custom-gif-pieces {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.custom-piece-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+
+.custom-piece-sub {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.custom-piece-btn.btn-active .custom-piece-sub {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.custom-gif-actions {
+  display: flex;
+}
+
+.custom-gif-start-btn {
+  width: 100%;
+  padding: 11px 16px;
+  font-size: 15px;
+}
+

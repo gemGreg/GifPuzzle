@@ -300,7 +300,14 @@ export async function cancelPuzzle(puzzleId: string, userId: string): Promise<bo
   }
 }
 
-export async function consumePendingLaunch(userId: string): Promise<string | null> {
+export interface PendingLaunchPayload {
+  puzzleId: string | null;
+  customGif: GifItem | null;
+}
+
+export async function consumePendingLaunch(
+  userId: string
+): Promise<PendingLaunchPayload | null> {
   if (!userId) return null;
   try {
     const res = await fetch(
@@ -308,8 +315,14 @@ export async function consumePendingLaunch(userId: string): Promise<string | nul
       { cache: 'no-store', headers: { ...getAuthHeaders() } }
     );
     if (!res.ok) return null;
-    const data = (await res.json()) as { puzzleId?: string | null };
-    return data.puzzleId ?? null;
+    const data = (await res.json()) as {
+      puzzleId?: string | null;
+      customGif?: GifItem | null;
+    };
+    const puzzleId = data.puzzleId ?? null;
+    const customGif = data.customGif ?? null;
+    if (!puzzleId && !customGif) return null;
+    return { puzzleId, customGif };
   } catch {
     return null;
   }
