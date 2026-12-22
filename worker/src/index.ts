@@ -773,6 +773,31 @@ async function handleMediaProxy(request: Request, env: Env): Promise<Response> {
   }
 
   if (!upstream.ok) {
+    try {
+      const parsedTarget = new URL(fetchTarget);
+      if (parsedTarget.pathname.startsWith('/stickers/')) {
+        const cleanPath = parsedTarget.pathname;
+        const altHosts = ['media.discordapp.net', 'cdn.discordapp.com', 'discord.com'];
+        for (const altHost of altHosts) {
+          const altUrl = `https://${altHost}${cleanPath}`;
+          if (altUrl === fetchTarget) continue;
+          const retryRes = await fetch(altUrl, {
+            headers: fetchHeaders,
+            redirect: 'follow',
+          });
+          if (retryRes.ok) {
+            fetchTarget = altUrl;
+            upstream = retryRes;
+            break;
+          }
+        }
+      }
+    } catch {
+      // Ignore fallback error
+    }
+  }
+
+  if (!upstream.ok) {
     return jsonResponse({ error: 'Failed to fetch media.' }, upstream.status);
   }
 
@@ -2974,8 +2999,10 @@ async function extractGifFromSingleMessage(
       st.id &&
       /^\d+$/.test(st.id)
     ) {
-      const ext = st.format_type === 4 ? 'gif' : 'png';
-      const stickerUrl = `https://media.discordapp.net/stickers/${st.id}.${ext}?size=320`;
+      const stickerUrl =
+        st.format_type === 4
+          ? `https://media.discordapp.net/stickers/${st.id}.gif`
+          : `https://cdn.discordapp.com/stickers/${st.id}.png`;
       return {
         id: `stk-${st.id}`,
         title: humanizeGifTitle(st.name, 'Sticker'),

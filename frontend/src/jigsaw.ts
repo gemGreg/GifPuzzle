@@ -372,13 +372,18 @@ export class ClassicGifJigsaw {
     this.initVideoMedia();
   }
 
-  private getAnimatedMime(url: string, contentType?: string | null): 'image/gif' | 'image/webp' | null {
+  private getAnimatedMime(
+    url: string,
+    contentType?: string | null
+  ): 'image/gif' | 'image/webp' | 'image/png' | null {
     const ct = (contentType || '').split(';')[0].trim().toLowerCase();
     if (ct === 'image/gif') return 'image/gif';
     if (ct === 'image/webp') return 'image/webp';
+    if (ct === 'image/png') return 'image/png';
     const clean = this.getCleanTargetPath(url);
     if (clean.endsWith('.gif')) return 'image/gif';
     if (clean.endsWith('.webp')) return 'image/webp';
+    if (clean.endsWith('.png')) return 'image/png';
     return null;
   }
 
@@ -454,8 +459,9 @@ export class ClassicGifJigsaw {
           await decoder.tracks.ready;
           const track = decoder.tracks.selectedTrack;
           const frameCount = Math.max(0, track?.frameCount ?? 0);
+          const requiredFrames = mime === 'image/png' ? 2 : minFramesRequired;
 
-          if (frameCount >= minFramesRequired) {
+          if (frameCount >= requiredFrames) {
             const maxFrames = 60;
             const step = Math.max(1, Math.ceil(frameCount / maxFrames));
             const maxDim = 420;
