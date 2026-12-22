@@ -297,7 +297,9 @@ export async function publishPuzzle(
 
 export async function fixPuzzleThumbnail(
   puzzleId: string,
-  thumbPngBase64: string
+  thumbPngBase64: string,
+  width?: number,
+  height?: number
 ): Promise<{ updated: boolean; thumbUrl?: string; chatSynced?: boolean }> {
   try {
     const res = await fetch(`${getApiBase()}/puzzles/${encodeURIComponent(puzzleId)}/thumb`, {
@@ -306,7 +308,7 @@ export async function fixPuzzleThumbnail(
         'Content-Type': 'application/json',
         ...getAuthHeaders(),
       },
-      body: JSON.stringify({ thumbPngBase64 }),
+      body: JSON.stringify({ thumbPngBase64, width, height }),
     });
     if (!res.ok) {
       return { updated: false };

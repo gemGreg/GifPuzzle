@@ -834,11 +834,13 @@ function renderGameScreen(
           puzzle.height
         );
         if (thumbPngBase64) {
-          void fixPuzzleThumbnail(puzzle.id, thumbPngBase64).then((res) => {
-            if (res.thumbUrl) {
-              puzzle.thumbUrl = res.thumbUrl;
+          void fixPuzzleThumbnail(puzzle.id, thumbPngBase64, puzzle.width, puzzle.height).then(
+            (res) => {
+              if (res.thumbUrl) {
+                puzzle.thumbUrl = res.thumbUrl;
+              }
             }
-          });
+          );
         }
       }
       if (!alreadySolved) {

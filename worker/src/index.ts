@@ -2380,17 +2380,29 @@ async function handleFixPuzzleThumb(
   if (!user) {
     return jsonResponse({ error: 'Unauthorized.' }, 401);
   }
-  const body = (await request.json().catch(() => null)) as { thumbPngBase64?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as {
+    thumbPngBase64?: unknown;
+    width?: unknown;
+    height?: unknown;
+  } | null;
   const validThumbBase64 = parseValidPngBase64(body?.thumbPngBase64);
   if (!validThumbBase64) {
     return jsonResponse({ error: 'Invalid PNG thumbnail.' }, 400);
   }
+  const bodyW = Number(body?.width);
+  const bodyH = Number(body?.height);
+  const hasValidDims =
+    Number.isFinite(bodyW) && Number.isFinite(bodyH) && bodyW >= 32 && bodyH >= 32;
 
   const customThumbUrl = `${new URL(request.url).origin}/api/puzzles/${encodeURIComponent(puzzleId)}/thumb.png`;
 
   if (!env.DB) {
     const puzzle = memoryPuzzles.get(puzzleId);
     if (!puzzle) return jsonResponse({ error: 'Puzzle not found.' }, 404);
+    if (hasValidDims && bodyH > bodyW * 1.1) {
+      puzzle.width = Math.round(bodyW);
+      puzzle.height = Math.round(bodyH);
+    }
     if (puzzle.height <= puzzle.width * 1.1) {
       return jsonResponse({ updated: false, reason: 'not_vertical' });
     }
@@ -2428,6 +2440,10 @@ async function handleFixPuzzleThumb(
   if (!puzzle) {
     return jsonResponse({ error: 'Puzzle not found.' }, 404);
   }
+  if (hasValidDims && bodyH > bodyW * 1.1) {
+    puzzle.width = Math.round(bodyW);
+    puzzle.height = Math.round(bodyH);
+  }
   if (puzzle.height <= puzzle.width * 1.1) {
     return jsonResponse({ updated: false, reason: 'not_vertical' });
   }
@@ -2435,8 +2451,10 @@ async function handleFixPuzzleThumb(
     return jsonResponse({ updated: false, reason: 'already_fixed' });
   }
 
-  await env.DB.prepare('UPDATE puzzles SET thumb_data = ?, thumb_url = ? WHERE id = ?')
-    .bind(validThumbBase64, customThumbUrl, puzzleId)
+  await env.DB.prepare(
+    'UPDATE puzzles SET thumb_data = ?, thumb_url = ?, width = ?, height = ? WHERE id = ?'
+  )
+    .bind(validThumbBase64, customThumbUrl, puzzle.width, puzzle.height, puzzleId)
     .run();
   puzzle.thumbUrl = customThumbUrl;
 
