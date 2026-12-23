@@ -1826,6 +1826,17 @@ interface ScoreboardSyncResult {
  *      installed in the server (User-Installed apps, Group DMs, or restricted channels).
  * - Edits existing messages in place via Bot API, stored creator webhook token, or component token.
  */
+const WEBHOOK_REPOST_AFTER_MS = 60 * 60 * 1000;
+
+function getDiscordSnowflakeTimestampMs(snowflakeId: string): number | null {
+  if (!/^\d{15,22}$/.test(snowflakeId)) return null;
+  try {
+    return Number((BigInt(snowflakeId) >> 22n) + 1420070400000n);
+  } catch {
+    return null;
+  }
+}
+
 async function syncDiscordChannelScoreboard(
   env: Env,
   puzzle: StoredPuzzle,
@@ -2037,6 +2048,55 @@ async function syncDiscordChannelScoreboard(
     if (appId) {
       const jsonHeaders = { 'Content-Type': 'application/json' };
       const existingMsgId = puzzle.chatMessageId;
+      const existingMsgTs = getDiscordSnowflakeTimestampMs(existingMsgId);
+      const shouldRepostViaWebhook =
+        !ended &&
+        !options?.editOnly &&
+        existingMsgTs !== null &&
+        Date.now() - existingMsgTs >= WEBHOOK_REPOST_AFTER_MS;
+
+      if (shouldRepostViaWebhook && session && session.expiresAt > Date.now()) {
+        try {
+          if (session.interactionType === 3 && session.sourceMessageId === existingMsgId) {
+            fetch(
+              `https://discord.com/api/v10/webhooks/${encodeURIComponent(
+                appId
+              )}/${encodeURIComponent(session.interactionToken)}/messages/@original`,
+              {
+                method: 'PATCH',
+                headers: jsonHeaders,
+                body: JSON.stringify({ components: [] }),
+              }
+            ).catch(() => {});
+          }
+
+          const whPost = await fetch(
+            `https://discord.com/api/v10/webhooks/${encodeURIComponent(
+              appId
+            )}/${encodeURIComponent(session.interactionToken)}?wait=true`,
+            {
+              method: 'POST',
+              headers: jsonHeaders,
+              body: createBody,
+            }
+          );
+          if (whPost.ok) {
+            const posted = (await whPost.json().catch(() => null)) as { id?: string } | null;
+            if (posted?.id) {
+              await persistChatMessageId(posted.id);
+              await savePuzzleWebhook(
+                env,
+                puzzle.id,
+                session.interactionToken,
+                session.expiresAt
+              );
+            }
+            return { synced: true, viaBot: false };
+          }
+        } catch {
+          // Fall through to edit-in-place paths
+        }
+      }
 
       try {
         const pw = await getPuzzleWebhook(env, puzzle.id);
