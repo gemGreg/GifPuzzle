@@ -1258,7 +1258,7 @@ async function handleGetPuzzle(env: Env, puzzleId: string): Promise<Response> {
   const row = await env.DB.prepare(
     `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
             preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
-            width, height, COALESCE(piece_count, 24) AS pieceCount, seed,
+            width, height, COALESCE(piece_count, 24) AS pieceCount, COALESCE(game_mode, 'classic') AS gameMode, seed,
             channel_id AS channelId, chat_message_id AS chatMessageId,
             is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
             created_by_id AS createdById, created_by_name AS createdByName,
@@ -2320,7 +2320,7 @@ async function handleSubmitScore(
   const puzzle = await env.DB.prepare(
     `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
             preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
-            width, height, COALESCE(piece_count, 24) AS pieceCount, seed,
+            width, height, COALESCE(piece_count, 24) AS pieceCount, COALESCE(game_mode, 'classic') AS gameMode, seed,
             channel_id AS channelId, chat_message_id AS chatMessageId,
             is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
             created_by_id AS createdById, created_by_name AS createdByName,
@@ -2496,7 +2496,7 @@ async function handleFixPuzzleThumb(
   const puzzle = await env.DB.prepare(
     `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
             preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
-            width, height, COALESCE(piece_count, 24) AS pieceCount, seed,
+            width, height, COALESCE(piece_count, 24) AS pieceCount, COALESCE(game_mode, 'classic') AS gameMode, seed,
             channel_id AS channelId, chat_message_id AS chatMessageId,
             is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
             created_by_id AS createdById, created_by_name AS createdByName,
@@ -2615,7 +2615,7 @@ async function handlePublishPuzzle(
   const puzzle = await env.DB.prepare(
     `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
             preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
-            width, height, COALESCE(piece_count, 24) AS pieceCount, seed,
+            width, height, COALESCE(piece_count, 24) AS pieceCount, COALESCE(game_mode, 'classic') AS gameMode, seed,
             channel_id AS channelId, chat_message_id AS chatMessageId,
             is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
             created_by_id AS createdById, created_by_name AS createdByName,
@@ -2732,7 +2732,7 @@ async function handleCancelPuzzle(
   const puzzle = await env.DB.prepare(
     `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
             preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
-            width, height, COALESCE(piece_count, 24) AS pieceCount, seed,
+            width, height, COALESCE(piece_count, 24) AS pieceCount, COALESCE(game_mode, 'classic') AS gameMode, seed,
             channel_id AS channelId, chat_message_id AS chatMessageId,
             is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
             created_by_id AS createdById, created_by_name AS createdByName,
@@ -2908,7 +2908,7 @@ async function refreshStaleEndedChallengeCard(
       puzzle = await env.DB.prepare(
         `SELECT id, klipy_id AS klipyId, title, media_url AS mediaUrl,
                 preview_url AS previewUrl, COALESCE(thumb_url, preview_url) AS thumbUrl,
-                width, height, COALESCE(piece_count, 24) AS pieceCount, seed,
+                width, height, COALESCE(piece_count, 24) AS pieceCount, COALESCE(game_mode, 'classic') AS gameMode, seed,
                 channel_id AS channelId, chat_message_id AS chatMessageId,
                 is_published AS isPublished, is_closed AS isClosed, expires_at AS expiresAt,
                 created_by_id AS createdById, created_by_name AS createdByName,
