@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS puzzles (
   width INTEGER NOT NULL,
   height INTEGER NOT NULL,
   piece_count INTEGER NOT NULL DEFAULT 24,
+  game_mode TEXT NOT NULL DEFAULT 'classic',
   seed INTEGER NOT NULL,
   channel_id TEXT,
   chat_message_id TEXT,

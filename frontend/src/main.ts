@@ -13,11 +13,13 @@ import {
   searchKlipyGifs,
   submitScore,
 } from './api';
+import { BlocksGifJigsaw } from './blocks';
 import { createDemoAnimator } from './demoGifs';
 import { initDiscord } from './discord';
 import { ClassicGifJigsaw } from './jigsaw';
 import type {
   ChannelChallengeItem,
+  GameMode,
   GifItem,
   PuzzlePayload,
   ScoreEntry,
@@ -64,8 +66,9 @@ let currentChannelId: string | null = null;
 let currentUserActiveCount = 0;
 let currentChannelActiveCount = 0;
 let selectedPieceCount: 24 | 48 = 24;
+let selectedGameMode: GameMode = 'classic';
 
-let activeEngine: ClassicGifJigsaw | null = null;
+let activeEngine: ClassicGifJigsaw | BlocksGifJigsaw | null = null;
 let timerInterval: number | null = null;
 let countdownTimer: number | null = null;
 let demoPreviewRaf = 0;
@@ -267,9 +270,10 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
             placeholder="Search KLIPY"
             value="${escapeHtml(initialQuery)}"
           />
-          <select class="select-input" id="pieceCountSelect" title="Number of puzzle pieces">
-            <option value="24" ${selectedPieceCount === 24 ? 'selected' : ''}>24 pcs</option>
-            <option value="48" ${selectedPieceCount === 48 ? 'selected' : ''}>48 pcs</option>
+          <select class="select-input" id="pieceCountSelect" title="Game mode / piece count">
+            <option value="24" ${selectedGameMode === 'classic' && selectedPieceCount === 24 ? 'selected' : ''}>24 pcs</option>
+            <option value="48" ${selectedGameMode === 'classic' && selectedPieceCount === 48 ? 'selected' : ''}>48 pcs</option>
+            <option value="blocks" ${selectedGameMode === 'blocks' ? 'selected' : ''}>blocks</option>
           </select>
           <button class="btn btn-primary" type="submit">Search</button>
           <button class="btn" type="button" id="trendingBtn">Trending</button>
@@ -311,7 +315,13 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
   const gifSectionHeading = document.getElementById('gifSectionHeading')!;
 
   pieceCountSelect.addEventListener('change', () => {
-    selectedPieceCount = pieceCountSelect.value === '48' ? 48 : 24;
+    if (pieceCountSelect.value === 'blocks') {
+      selectedGameMode = 'blocks';
+      selectedPieceCount = 24;
+    } else {
+      selectedGameMode = 'classic';
+      selectedPieceCount = pieceCountSelect.value === '48' ? 48 : 24;
+    }
   });
 
   const demoUpdaters: Array<(t: number) => void> = [];
@@ -524,9 +534,10 @@ function renderChallengeCard(
   thumb.appendChild(createThumbElement(ch.previewUrl || ch.thumbUrl || '', demoUpdaters, 136, 104));
 
   const pcs = ch.pieceCount === 48 ? 48 : 24;
+  const modeLabel = ch.gameMode === 'blocks' ? 'blocks' : `${pcs} pcs`;
   const countText = isEnded
-    ? `${pcs} pcs • ${ch.playerCount} ${ch.playerCount === 1 ? 'player' : 'players'} played`
-    : `${pcs} pcs • ${ch.playerCount} ${
+    ? `${modeLabel} • ${ch.playerCount} ${ch.playerCount === 1 ? 'player' : 'players'} played`
+    : `${modeLabel} • ${ch.playerCount} ${
         ch.playerCount === 1 ? 'player' : 'players'
       } • ⏳ ${formatTimeLeft(ch.expiresAt)}`;
 
@@ -673,7 +684,13 @@ function renderGifCards(
         delete card.dataset.busy;
         return;
       }
-      const payload = await createPuzzle(gif, currentUser, currentChannelId, selectedPieceCount);
+      const payload = await createPuzzle(
+        gif,
+        currentUser,
+        currentChannelId,
+        selectedPieceCount,
+        selectedGameMode
+      );
       renderGameScreen(payload, false);
     });
 
@@ -707,9 +724,14 @@ function renderGameScreen(
       )} (${escapeHtml(topScore.username)})</div>`
     : '';
 
-  const totalPcs = puzzle.pieceCount === 48 ? 48 : 24;
+  const isBlocks = puzzle.gameMode === 'blocks';
+  const totalPcs = isBlocks ? 24 : puzzle.pieceCount === 48 ? 48 : 24;
   const initialTimerLabel = existingScore ? formatTime(existingScore.timeMs) : '00.0s';
-  const initialProgressLabel = alreadySolved ? `${totalPcs} / ${totalPcs}` : `1 / ${totalPcs}`;
+  const initialProgressLabel = alreadySolved
+    ? `${totalPcs} / ${totalPcs}`
+    : isBlocks
+    ? `0 / ${totalPcs}`
+    : `1 / ${totalPcs}`;
 
   appEl.innerHTML = `
     <div class="screen screen-game">
@@ -735,6 +757,7 @@ function renderGameScreen(
             role="switch"
             aria-checked="false"
             title="Toggle 1-finger screen panning"
+            ${isBlocks ? 'hidden' : ''}
           >
             <span class="board-pan-switch-track" aria-hidden="true">
               <span class="board-pan-switch-thumb"></span>
@@ -749,8 +772,17 @@ function renderGameScreen(
       </header>
 
       <div class="board-shell">
-        <main class="board-stage" id="boardStage">
+        <main class="board-stage ${isBlocks ? 'is-blocks-mode' : ''}" id="boardStage">
           <canvas class="board-canvas" id="boardCanvas"></canvas>
+          ${
+            isBlocks && !alreadySolved
+              ? `<div class="blocks-controls" id="blocksControls" aria-label="Block controls">
+                  <button type="button" class="btn blocks-ctrl-btn" id="blocksLeftBtn" aria-label="Move left" title="Move left (←)">◀</button>
+                  <button type="button" class="btn blocks-ctrl-btn blocks-ctrl-rotate" id="blocksRotateBtn" aria-label="Rotate 90 degrees" title="Rotate 90° (↑)">↻</button>
+                  <button type="button" class="btn blocks-ctrl-btn" id="blocksRightBtn" aria-label="Move right" title="Move right (→)">▶</button>
+                </div>`
+              : ''
+          }
         </main>
       </div>
     </div>
@@ -763,6 +795,7 @@ function renderGameScreen(
   const soundBtn = document.getElementById('soundBtn')!;
   const backBtn = document.getElementById('backBtn')!;
   const oneFingerPanBtn = document.getElementById('oneFingerPanBtn') as HTMLButtonElement;
+  const blocksControlsEl = document.getElementById('blocksControls') as HTMLElement | null;
   let oneFingerPanEnabled = false;
 
   const mediaSrc = getPlayableMediaUrl(puzzle.mediaUrl);
@@ -831,70 +864,126 @@ function renderGameScreen(
     animCandidates[0];
   const animatedImageSrc = rawAnimUrl ? getPlayableMediaUrl(rawAnimUrl) : null;
 
-  activeEngine = new ClassicGifJigsaw(canvas, puzzle, mediaSrc, {
-    animatedImageSrc,
-    startSolved: alreadySolved,
-    waitForStart: !alreadySolved,
-    onReady: () => {
-      if (
-        puzzle.isPublished &&
-        !puzzle.isClosed &&
-        puzzle.height > puzzle.width * 1.1 &&
-        !puzzle.thumbUrl?.endsWith('/thumb.png')
-      ) {
-        const thumbPngBase64 = renderVerticalPaddedThumbPng(
-          activeEngine?.getCurrentMediaSource() ?? null,
-          puzzle.width,
-          puzzle.height
-        );
-        if (thumbPngBase64) {
-          void fixPuzzleThumbnail(puzzle.id, thumbPngBase64, puzzle.width, puzzle.height).then(
-            (res) => {
-              if (res.thumbUrl) {
-                puzzle.thumbUrl = res.thumbUrl;
-              }
+  const handleReady = () => {
+    if (
+      puzzle.isPublished &&
+      !puzzle.isClosed &&
+      puzzle.height > puzzle.width * 1.1 &&
+      !puzzle.thumbUrl?.endsWith('/thumb.png')
+    ) {
+      const thumbPngBase64 = renderVerticalPaddedThumbPng(
+        activeEngine?.getCurrentMediaSource() ?? null,
+        puzzle.width,
+        puzzle.height
+      );
+      if (thumbPngBase64) {
+        void fixPuzzleThumbnail(puzzle.id, thumbPngBase64, puzzle.width, puzzle.height).then(
+          (res) => {
+            if (res.thumbUrl) {
+              puzzle.thumbUrl = res.thumbUrl;
             }
-          );
-        }
-      }
-      if (!alreadySolved) {
-        startCountdown();
-      }
-    },
-    onProgress: (largestGroup, totalPieces, groupCount) => {
-      progressText.textContent = alreadySolved
-        ? `${totalPieces} / ${totalPieces}`
-        : `${largestGroup} / ${totalPieces} (${groupCount} groups)`;
-    },
-    onPreviewChange: (showing) => {
-      ghostEnabled = showing;
-      ghostBtn.classList.toggle('btn-active', showing);
-    },
-    onSolved: async (elapsedMs) => {
-      oneFingerPanBtn.hidden = true;
-      if (timerInterval !== null) {
-        window.clearInterval(timerInterval);
-        timerInterval = null;
-      }
-      timerText.textContent = formatTime(elapsedMs);
-      const result = await submitScore(puzzle.id, currentUser, elapsedMs);
-      // Give the player a brief moment to enjoy the completed animated GIF before sliding the panel in
-      window.setTimeout(() => {
-        showVictoryPanel(
-          payload,
-          elapsedMs,
-          result.scores,
-          result.rank,
-          result.isPersonalBest,
-          isJoinedChallenge,
-          Boolean(result.expired)
+          }
         );
-      }, 650);
-    },
-    onError: (msg) => {
-      showToast(msg);
-    },
-  });
+      }
+    }
+    if (!alreadySolved) {
+      startCountdown();
+    }
+  };
+
+  const handleSolved = async (elapsedMs: number) => {
+    oneFingerPanBtn.hidden = true;
+    if (blocksControlsEl) {
+      blocksControlsEl.style.display = 'none';
+    }
+    if (timerInterval !== null) {
+      window.clearInterval(timerInterval);
+      timerInterval = null;
+    }
+    timerText.textContent = formatTime(elapsedMs);
+    const result = await submitScore(puzzle.id, currentUser, elapsedMs);
+    // Give the player a brief moment to enjoy the completed animated GIF before sliding the panel in
+    window.setTimeout(() => {
+      showVictoryPanel(
+        payload,
+        elapsedMs,
+        result.scores,
+        result.rank,
+        result.isPersonalBest,
+        isJoinedChallenge,
+        Boolean(result.expired)
+      );
+    }, 650);
+  };
+
+  if (isBlocks) {
+    const leftBtn = document.getElementById('blocksLeftBtn') as HTMLButtonElement | null;
+    const rotateBtn = document.getElementById('blocksRotateBtn') as HTMLButtonElement | null;
+    const rightBtn = document.getElementById('blocksRightBtn') as HTMLButtonElement | null;
+
+    const blocksEngine = new BlocksGifJigsaw(canvas, puzzle, mediaSrc, {
+      animatedImageSrc,
+      startSolved: alreadySolved,
+      waitForStart: !alreadySolved,
+      onReady: handleReady,
+      onLayoutChange: (controlsCenterY, controlsCenterX) => {
+        if (blocksControlsEl) {
+          blocksControlsEl.style.top = `${controlsCenterY}px`;
+          blocksControlsEl.style.left = `${controlsCenterX}px`;
+        }
+      },
+      onActiveColumnChange: (col, cols) => {
+        if (leftBtn) leftBtn.disabled = col <= 0;
+        if (rightBtn) rightBtn.disabled = col >= cols - 1;
+      },
+      onProgress: (placedCount, totalPieces, lockedCount) => {
+        progressText.textContent = alreadySolved
+          ? `${totalPieces} / ${totalPieces}`
+          : lockedCount > 0
+          ? `${placedCount} / ${totalPieces} (${lockedCount} ✓)`
+          : `${placedCount} / ${totalPieces}`;
+      },
+      onPreviewChange: (showing) => {
+        ghostEnabled = showing;
+        ghostBtn.classList.toggle('btn-active', showing);
+      },
+      onSolved: handleSolved,
+      onError: (msg) => {
+        showToast(msg);
+      },
+    });
+    activeEngine = blocksEngine;
+
+    leftBtn?.addEventListener('click', () => {
+      blocksEngine.moveLeft();
+    });
+    rotateBtn?.addEventListener('click', () => {
+      blocksEngine.rotatePiece();
+    });
+    rightBtn?.addEventListener('click', () => {
+      blocksEngine.moveRight();
+    });
+  } else {
+    activeEngine = new ClassicGifJigsaw(canvas, puzzle, mediaSrc, {
+      animatedImageSrc,
+      startSolved: alreadySolved,
+      waitForStart: !alreadySolved,
+      onReady: handleReady,
+      onProgress: (largestGroup, totalPieces, groupCount) => {
+        progressText.textContent = alreadySolved
+          ? `${totalPieces} / ${totalPieces}`
+          : `${largestGroup} / ${totalPieces} (${groupCount} groups)`;
+      },
+      onPreviewChange: (showing) => {
+        ghostEnabled = showing;
+        ghostBtn.classList.toggle('btn-active', showing);
+      },
+      onSolved: handleSolved,
+      onError: (msg) => {
+        showToast(msg);
+      },
+    });
+  }
   activeEngine.setSoundEnabled(soundEnabled);
 
   if (alreadySolved && existingScore) {
@@ -1155,20 +1244,30 @@ function renderCustomGifPreviewScreen(gif: GifItem): void {
 
           <div class="custom-gif-preview" id="customGifPreview"></div>
 
-          <div class="custom-gif-pieces" role="group" aria-label="Puzzle piece count">
+          <div class="custom-gif-pieces" role="group" aria-label="Puzzle mode">
             <button
               type="button"
-              class="btn custom-piece-btn ${selectedPieceCount === 24 ? 'btn-active' : ''}"
+              class="btn custom-piece-btn ${selectedGameMode === 'classic' && selectedPieceCount === 24 ? 'btn-active' : ''}"
+              data-mode="classic"
               data-pieces="24"
             >
               24 pcs <span class="custom-piece-sub">Classic (6×4)</span>
             </button>
             <button
               type="button"
-              class="btn custom-piece-btn ${selectedPieceCount === 48 ? 'btn-active' : ''}"
+              class="btn custom-piece-btn ${selectedGameMode === 'classic' && selectedPieceCount === 48 ? 'btn-active' : ''}"
+              data-mode="classic"
               data-pieces="48"
             >
               48 pcs <span class="custom-piece-sub">Hard (8×6)</span>
+            </button>
+            <button
+              type="button"
+              class="btn custom-piece-btn ${selectedGameMode === 'blocks' ? 'btn-active' : ''}"
+              data-mode="blocks"
+              data-pieces="24"
+            >
+              blocks <span class="custom-piece-sub">Tetris (6×4)</span>
             </button>
           </div>
 
@@ -1245,6 +1344,7 @@ function renderCustomGifPreviewScreen(gif: GifItem): void {
   );
   for (const btn of pieceBtns) {
     btn.addEventListener('click', () => {
+      selectedGameMode = btn.dataset.mode === 'blocks' ? 'blocks' : 'classic';
       selectedPieceCount = btn.dataset.pieces === '48' ? 48 : 24;
       for (const b of pieceBtns) {
         b.classList.toggle('btn-active', b === btn);
@@ -1271,7 +1371,8 @@ function renderCustomGifPreviewScreen(gif: GifItem): void {
       resolvedGif,
       currentUser,
       currentChannelId,
-      selectedPieceCount
+      selectedPieceCount,
+      selectedGameMode
     );
     renderGameScreen(payload, false);
   });

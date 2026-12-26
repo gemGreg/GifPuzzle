@@ -61,6 +61,7 @@ interface StoredPuzzle {
   width: number;
   height: number;
   pieceCount: number;
+  gameMode?: 'classic' | 'blocks';
   seed: number;
   channelId: string | null;
   chatMessageId: string | null;
@@ -243,6 +244,7 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
         width INTEGER NOT NULL,
         height INTEGER NOT NULL,
         piece_count INTEGER NOT NULL DEFAULT 24,
+        game_mode TEXT NOT NULL DEFAULT 'classic',
         seed INTEGER NOT NULL,
         channel_id TEXT,
         chat_message_id TEXT,
@@ -319,6 +321,7 @@ async function ensureDbSchema(db: D1Database): Promise<void> {
     'ALTER TABLE puzzles ADD COLUMN is_closed INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE puzzles ADD COLUMN expires_at INTEGER',
     'ALTER TABLE puzzles ADD COLUMN piece_count INTEGER NOT NULL DEFAULT 24',
+    "ALTER TABLE puzzles ADD COLUMN game_mode TEXT NOT NULL DEFAULT 'classic'",
     'ALTER TABLE pending_launches ADD COLUMN gif_json TEXT',
     'CREATE INDEX IF NOT EXISTS idx_puzzles_channel_created ON puzzles(channel_id, created_at DESC)',
   ]) {
@@ -909,6 +912,7 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     width?: number;
     height?: number;
     pieceCount?: number;
+    gameMode?: 'classic' | 'blocks';
     channelId?: string | null;
     createdById?: string;
     createdByName?: string;
@@ -938,7 +942,8 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
   const seed = seedArray[0] || 1337;
   const now = Date.now();
 
-  const pieceCount = body.pieceCount === 48 ? 48 : 24;
+  const gameMode: 'classic' | 'blocks' = body.gameMode === 'blocks' ? 'blocks' : 'classic';
+  const pieceCount = gameMode === 'blocks' ? 24 : body.pieceCount === 48 ? 48 : 24;
 
   const safePreviewUrl =
     body.previewUrl &&
@@ -961,6 +966,7 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     width: Math.max(64, Math.min(2048, Number(body.width) || 480)),
     height: Math.max(64, Math.min(2048, Number(body.height) || 360)),
     pieceCount,
+    gameMode,
     seed,
     channelId: body.channelId ? body.channelId.slice(0, 64) : null,
     chatMessageId: null,
@@ -977,9 +983,9 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
     await env.DB.prepare(
       `INSERT INTO puzzles (
         id, klipy_id, title, media_url, preview_url, thumb_url,
-        width, height, piece_count, seed, channel_id, chat_message_id, is_published, is_closed, expires_at,
+        width, height, piece_count, game_mode, seed, channel_id, chat_message_id, is_published, is_closed, expires_at,
         created_by_id, created_by_name, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         puzzle.id,
@@ -991,6 +997,7 @@ async function handleCreatePuzzle(request: Request, env: Env): Promise<Response>
         puzzle.width,
         puzzle.height,
         puzzle.pieceCount,
+        puzzle.gameMode ?? 'classic',
         puzzle.seed,
         puzzle.channelId,
         puzzle.chatMessageId,
@@ -1124,6 +1131,7 @@ async function handleGetChannelPuzzles(
        p.width,
        p.height,
        COALESCE(p.piece_count, 24) AS pieceCount,
+       COALESCE(p.game_mode, 'classic') AS gameMode,
        p.seed,
        p.channel_id AS channelId,
        p.is_closed AS isClosed,
@@ -1888,8 +1896,9 @@ async function syncDiscordChannelScoreboard(
   }
 
   const pcs = puzzle.pieceCount === 48 ? 48 : 24;
+  const modeLabel = puzzle.gameMode === 'blocks' ? 'Blocks' : `${pcs} pcs`;
   const embed: Record<string, unknown> = {
-    title: ended ? `🏁 GIF Puzzle (${pcs} pcs) — Final Results` : `GIF Puzzle (${pcs} pcs)`,
+    title: ended ? `🏁 GIF Puzzle (${modeLabel}) — Final Results` : `GIF Puzzle (${modeLabel})`,
     description: lines.join('\n'),
     color: ended ? 0x57f287 : 0x5865f2,
     footer: {

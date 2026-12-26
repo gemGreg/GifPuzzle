@@ -132,16 +132,18 @@ function formatLeaderboardTime(ms: number): string {
 
 function buildChallengeMessage(options: {
   pieceCount?: number;
+  gameMode?: 'classic' | 'blocks';
   timeFormatted?: string;
   scores?: ScoreEntry[];
   gifUrl?: string;
   currentUserId?: string;
 }): string {
   const pcs = options.pieceCount === 48 ? 48 : 24;
+  const modeLabel = options.gameMode === 'blocks' ? 'Blocks' : `${pcs} pcs`;
   const medals = ['🥇', '🥈', '🥉'];
   const lines: string[] = [];
 
-  lines.push(`**GIF Puzzle Challenge** (${pcs} pcs)`);
+  lines.push(`**GIF Puzzle Challenge** (${modeLabel})`);
 
   if (options.scores && options.scores.length > 0) {
     const top = options.scores.slice(0, 5);
@@ -164,7 +166,7 @@ function buildChallengeMessage(options: {
   } else if (options.timeFormatted) {
     lines.push(`⏱️ Solved in **${options.timeFormatted}** — can you beat my time?`);
   } else {
-    lines.push(`Can you solve this animated ${pcs}-piece GIF faster? Open to play!`);
+    lines.push(`Can you solve this animated ${modeLabel} GIF faster? Open to play!`);
   }
 
   return lines.join('\n');
@@ -174,6 +176,7 @@ export async function sharePuzzleToChat(options: {
   puzzleId: string;
   title: string;
   pieceCount?: number;
+  gameMode?: 'classic' | 'blocks';
   timeFormatted?: string;
   scores?: ScoreEntry[];
   gifUrl?: string;

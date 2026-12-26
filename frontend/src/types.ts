@@ -15,6 +15,8 @@ export interface GifItem {
   height: number;
 }
 
+export type GameMode = 'classic' | 'blocks';
+
 export interface PuzzleRecord {
   id: string;
   klipyId: string;
@@ -25,6 +27,7 @@ export interface PuzzleRecord {
   width: number;
   height: number;
   pieceCount?: number;
+  gameMode?: GameMode;
   seed: number;
   channelId?: string | null;
   chatMessageId?: string | null;
