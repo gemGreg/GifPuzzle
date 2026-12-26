@@ -1070,7 +1070,29 @@ export class BlocksGifJigsaw {
 
       candidates = Array.from(candidateSet);
 
-      // No matching candidates available in pool: remove all incorrect pieces from the board
+      // If exact column matches are already misplaced on the board, still allow pieces
+      // from the same row as any open slot (e.g. remaining bottom-edge pieces) so the row can be filled
+      if (candidates.length === 0) {
+        const openRows = new Set<number>();
+        for (let c = 0; c < this.cols; c++) {
+          const emptyR = this.lowestEmptyRow(c);
+          if (emptyR >= 0) openRows.add(emptyR);
+        }
+        const sameRowCandidates = this.pool.filter((id) => {
+          const def = this.pieceDefs[id];
+          return def && openRows.has(def.row);
+        });
+        if (sameRowCandidates.length > 0) {
+          const maxOpenRow = Math.max(
+            ...sameRowCandidates.map((id) => this.pieceDefs[id]?.row ?? 0)
+          );
+          candidates = sameRowCandidates.filter(
+            (id) => (this.pieceDefs[id]?.row ?? 0) === maxOpenRow
+          );
+        }
+      }
+
+      // Only if no matching or same-row candidates exist in pool: remove all incorrect pieces from the board
       if (candidates.length === 0) {
         const now = performance.now();
         const toRemove: Array<{ r: number; c: number }> = [];
