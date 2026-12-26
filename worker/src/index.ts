@@ -1896,7 +1896,7 @@ async function syncDiscordChannelScoreboard(
   }
 
   const pcs = puzzle.pieceCount === 48 ? 48 : 24;
-  const modeLabel = puzzle.gameMode === 'blocks' ? 'Blocks' : `${pcs} pcs`;
+  const modeLabel = puzzle.gameMode === 'blocks' ? 'blocks' : `${pcs} pcs`;
   const embed: Record<string, unknown> = {
     title: ended ? `🏁 GIF Puzzle (${modeLabel}) — Final Results` : `GIF Puzzle (${modeLabel})`,
     description: lines.join('\n'),

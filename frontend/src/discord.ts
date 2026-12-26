@@ -139,7 +139,7 @@ function buildChallengeMessage(options: {
   currentUserId?: string;
 }): string {
   const pcs = options.pieceCount === 48 ? 48 : 24;
-  const modeLabel = options.gameMode === 'blocks' ? 'Blocks' : `${pcs} pcs`;
+  const modeLabel = options.gameMode === 'blocks' ? 'blocks' : `${pcs} pcs`;
   const medals = ['🥇', '🥈', '🥉'];
   const lines: string[] = [];
 
