@@ -1203,7 +1203,8 @@ export class BlocksGifJigsaw {
 
   private findLowestFullRow(): number {
     for (let r = this.rows - 1; r >= 0; r--) {
-      if (this.grid[r].every((cell) => cell !== null)) {
+      const row = this.grid[r];
+      if (row.every((cell) => cell !== null) && row.some((cell) => cell !== null && !cell.locked)) {
         return r;
       }
     }
