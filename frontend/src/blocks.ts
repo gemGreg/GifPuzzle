@@ -3,18 +3,27 @@ import { decodeGifFramesFallback } from './gifDecoder';
 import {
   generateOrganicPuzzle,
   type BBox,
+  type CubicSegment,
   type OrganicPieceGeometry,
+  type PieceSide,
 } from './geometry';
 import { createRng } from './rng';
 import type { PuzzleRecord } from './types';
 
 export type QuarterTurn = 0 | 1 | 2 | 3;
+type SideDir = 'top' | 'right' | 'bottom' | 'left';
+
+interface SidePathDef {
+  dir: SideDir;
+  path: Path2D;
+}
 
 interface BlockPieceDef {
   id: number;
   row: number;
   col: number;
   path: Path2D;
+  sidePaths: SidePathDef[];
   bbox: BBox;
   centerX: number;
   centerY: number;
@@ -23,9 +32,13 @@ interface BlockPieceDef {
 interface PlacedBlock {
   pieceId: number;
   rot: QuarterTurn;
+  groupId: number;
   locked: boolean;
   flashUntil: number;
   flashColor: 'green' | 'red';
+  fallFromY?: number;
+  fallStartMs?: number;
+  fallDurationMs?: number;
 }
 
 interface ActivePiece {
@@ -53,8 +66,7 @@ interface DroppingAnim {
 }
 
 interface RowEvalAnim {
-  row: number;
-  wrongCols: number[];
+  toRemove: Array<{ r: number; c: number }>;
   startMs: number;
   durationMs: number;
 }
@@ -127,7 +139,7 @@ export class BlocksGifJigsaw {
   private gridY = 0;
   private spawnCenterY = 0;
   private controlsCenterY = 0;
-  private controlsH = 52;
+  private controlsH = 94;
 
   private pieceDefs: BlockPieceDef[] = [];
   private grid: (PlacedBlock | null)[][] = [];
@@ -137,6 +149,7 @@ export class BlocksGifJigsaw {
   private slideAnim: SlideAnim | null = null;
   private droppingAnim: DroppingAnim | null = null;
   private rowEvalAnim: RowEvalAnim | null = null;
+  private pendingPostGravityCheck = false;
   private shakeUntil = 0;
 
   private showGhost = false;
@@ -898,11 +911,26 @@ export class BlocksGifJigsaw {
         this.rows,
         createRng(this.puzzle.seed)
       );
+      const buildSidePath = (cubics: CubicSegment[]): Path2D => {
+        const sp = new Path2D();
+        if (cubics.length > 0) {
+          sp.moveTo(cubics[0].start.x, cubics[0].start.y);
+          for (const c of cubics) {
+            sp.bezierCurveTo(c.cp1.x, c.cp1.y, c.cp2.x, c.cp2.y, c.end.x, c.end.y);
+          }
+        }
+        return sp;
+      };
+
       this.pieceDefs = geom.pieces.map((p: OrganicPieceGeometry) => ({
         id: p.id,
         row: p.row,
         col: p.col,
         path: p.path,
+        sidePaths: p.sides.map((s: PieceSide) => ({
+          dir: s.dir,
+          path: buildSidePath(s.cubics),
+        })),
         bbox: p.bbox,
         centerX: p.centerX,
         centerY: p.centerY,
@@ -933,6 +961,7 @@ export class BlocksGifJigsaw {
           this.grid[r][c] = {
             pieceId: r * this.cols + c,
             rot: 0,
+            groupId: 1,
             locked: true,
             flashUntil: 0,
             flashColor: 'green',
@@ -1049,26 +1078,120 @@ export class BlocksGifJigsaw {
     this.boardDirty = true;
   }
 
+  private piecesMatch(
+    cellA: PlacedBlock,
+    cellB: PlacedBlock,
+    dr: number,
+    dc: number
+  ): boolean {
+    if (cellA.rot !== cellB.rot) return false;
+    const defA = this.pieceDefs[cellA.pieceId];
+    const defB = this.pieceDefs[cellB.pieceId];
+    if (!defA || !defB) return false;
+
+    let dr0 = dr;
+    let dc0 = dc;
+    if (cellA.rot === 1) {
+      dr0 = -dc;
+      dc0 = dr;
+    } else if (cellA.rot === 2) {
+      dr0 = -dr;
+      dc0 = -dc;
+    } else if (cellA.rot === 3) {
+      dr0 = dc;
+      dc0 = -dr;
+    }
+
+    return defB.row === defA.row + dr0 && defB.col === defA.col + dc0;
+  }
+
+  private recomputeGroups(): void {
+    for (let r = 0; r < this.rows; r++) {
+      for (let c = 0; c < this.cols; c++) {
+        const cell = this.grid[r][c];
+        if (cell) cell.groupId = 0;
+      }
+    }
+
+    let nextGroupId = 1;
+    const dirs: Array<[number, number]> = [
+      [-1, 0],
+      [1, 0],
+      [0, -1],
+      [0, 1],
+    ];
+
+    for (let r = 0; r < this.rows; r++) {
+      for (let c = 0; c < this.cols; c++) {
+        const start = this.grid[r][c];
+        if (!start || start.groupId !== 0) continue;
+
+        const gid = nextGroupId++;
+        start.groupId = gid;
+        const queue: Array<[number, number]> = [[r, c]];
+        let head = 0;
+
+        while (head < queue.length) {
+          const [cr, cc] = queue[head++];
+          const curr = this.grid[cr][cc]!;
+          for (const [dr, dc] of dirs) {
+            const nr = cr + dr;
+            const nc = cc + dc;
+            if (nr < 0 || nr >= this.rows || nc < 0 || nc >= this.cols) continue;
+            const nb = this.grid[nr][nc];
+            if (!nb || nb.groupId !== 0) continue;
+            if (this.piecesMatch(curr, nb, dr, dc)) {
+              nb.groupId = gid;
+              queue.push([nr, nc]);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private findLowestFullRow(): number {
+    for (let r = this.rows - 1; r >= 0; r--) {
+      if (this.grid[r].every((cell) => cell !== null)) {
+        return r;
+      }
+    }
+    return -1;
+  }
+
   private evaluateRow(row: number): void {
-    const wrongCols: number[] = [];
+    this.recomputeGroups();
     const now = performance.now();
+    const badGroupIds = new Set<number>();
 
     for (let c = 0; c < this.cols; c++) {
       const cell = this.grid[row][c];
       if (!cell) continue;
       const expectedId = row * this.cols + c;
-      if (cell.pieceId === expectedId && cell.rot === 0) {
-        cell.locked = true;
-        cell.flashUntil = now + 360;
-        cell.flashColor = 'green';
-      } else {
-        wrongCols.push(c);
-        cell.flashUntil = now + 360;
-        cell.flashColor = 'red';
+      if (cell.pieceId !== expectedId || cell.rot !== 0) {
+        badGroupIds.add(cell.groupId);
       }
     }
 
-    if (wrongCols.length === 0) {
+    const toRemove: Array<{ r: number; c: number }> = [];
+    for (let r = 0; r < this.rows; r++) {
+      for (let c = 0; c < this.cols; c++) {
+        const cell = this.grid[r][c];
+        if (!cell) continue;
+        if (badGroupIds.has(cell.groupId)) {
+          toRemove.push({ r, c });
+          cell.locked = false;
+          cell.flashUntil = now + 360;
+          cell.flashColor = 'red';
+        } else if (r === row) {
+          cell.locked = true;
+          cell.flashUntil = now + 360;
+          cell.flashColor = 'green';
+        }
+      }
+    }
+
+    if (toRemove.length === 0) {
       this.playRowClearSound(true);
       this.notifyProgress();
       if (this.pool.length === 0 && !this.activePiece) {
@@ -1079,8 +1202,7 @@ export class BlocksGifJigsaw {
     } else {
       this.playRowClearSound(false);
       this.rowEvalAnim = {
-        row,
-        wrongCols,
+        toRemove,
         startMs: now,
         durationMs: 360,
       };
@@ -1090,17 +1212,50 @@ export class BlocksGifJigsaw {
 
   private finishRowEval(): void {
     if (!this.rowEvalAnim) return;
-    const { row, wrongCols } = this.rowEvalAnim;
-    for (const c of wrongCols) {
-      const cell = this.grid[row][c];
+    const { toRemove } = this.rowEvalAnim;
+    for (const { r, c } of toRemove) {
+      const cell = this.grid[r][c];
       if (cell) {
         this.pool.push(cell.pieceId);
-        this.grid[row][c] = null;
+        this.grid[r][c] = null;
       }
     }
     this.rowEvalAnim = null;
+
+    // Drop all remaining pieces above down as far as possible in each column
+    const now = performance.now();
+    let anyFell = false;
+    for (let c = 0; c < this.cols; c++) {
+      let writeR = this.rows - 1;
+      for (let readR = this.rows - 1; readR >= 0; readR--) {
+        const cell = this.grid[readR][c];
+        if (!cell) continue;
+        if (readR !== writeR) {
+          this.grid[writeR][c] = cell;
+          this.grid[readR][c] = null;
+          cell.fallFromY = this.gridY + (readR + 0.5) * this.cellH;
+          cell.fallStartMs = now;
+          cell.fallDurationMs = 140;
+          cell.locked = false;
+          anyFell = true;
+        }
+        writeR -= 1;
+      }
+    }
+
+    this.recomputeGroups();
     this.notifyProgress();
-    this.spawnNextPiece();
+
+    if (anyFell) {
+      this.pendingPostGravityCheck = true;
+    } else {
+      const fullRow = this.findLowestFullRow();
+      if (fullRow >= 0) {
+        this.evaluateRow(fullRow);
+      } else {
+        this.spawnNextPiece();
+      }
+    }
     this.boardDirty = true;
   }
 
@@ -1137,29 +1292,6 @@ export class BlocksGifJigsaw {
     this.callbacks.onProgress(placed, this.cols * this.rows, locked);
   }
 
-  private onPointerDown = (e: PointerEvent): void => {
-    if (this.inputLocked || this.solved || !this.activePiece || this.droppingAnim || this.rowEvalAnim) {
-      return;
-    }
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
-
-    const rect = this.canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
-    // Clicking on the active piece (or anywhere in the spawn zone above controls) drops it
-    const activeCenterX = this.gridX + (this.getCurrentVisualCol(performance.now()) + 0.5) * this.cellW;
-    const hitRadiusX = Math.max(this.cellW, this.cellH) * 0.72;
-    const hitRadiusY = Math.max(this.cellW, this.cellH) * 0.72;
-
-    if (
-      Math.abs(x - activeCenterX) <= hitRadiusX &&
-      Math.abs(y - this.spawnCenterY) <= hitRadiusY
-    ) {
-      this.dropPiece();
-    }
-  };
-
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.inputLocked || this.solved) return;
     if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
@@ -1195,7 +1327,6 @@ export class BlocksGifJigsaw {
 
   private bindEvents(): void {
     const stage = this.canvas.parentElement ?? this.canvas;
-    this.canvas.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('keydown', this.onKeyDown);
     stage.addEventListener('wheel', this.onWheel, { passive: false });
     stage.addEventListener('touchstart', this.onTouchPreventZoom, { passive: false });
@@ -1206,7 +1337,6 @@ export class BlocksGifJigsaw {
 
   private unbindEvents(): void {
     const stage = this.canvas.parentElement ?? this.canvas;
-    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('keydown', this.onKeyDown);
     stage.removeEventListener('wheel', this.onWheel);
     stage.removeEventListener('touchstart', this.onTouchPreventZoom);
@@ -1270,10 +1400,12 @@ export class BlocksGifJigsaw {
           this.grid[anim.targetRow][anim.col] = {
             pieceId: anim.pieceId,
             rot: anim.rot,
+            groupId: 0,
             locked: false,
             flashUntil: 0,
             flashColor: 'green',
           };
+          this.recomputeGroups();
           const rowFull = this.grid[anim.targetRow].every((cell) => cell !== null);
           if (rowFull) {
             this.evaluateRow(anim.targetRow);
@@ -1295,11 +1427,39 @@ export class BlocksGifJigsaw {
         this.finishRowEval();
       }
 
+      let anyFalling = false;
+      for (let r = 0; r < this.rows; r++) {
+        for (let c = 0; c < this.cols; c++) {
+          const cell = this.grid[r][c];
+          if (cell?.fallStartMs !== undefined && cell.fallDurationMs !== undefined) {
+            if (now - cell.fallStartMs >= cell.fallDurationMs) {
+              delete cell.fallFromY;
+              delete cell.fallStartMs;
+              delete cell.fallDurationMs;
+              this.boardDirty = true;
+            } else {
+              anyFalling = true;
+            }
+          }
+        }
+      }
+
+      if (this.pendingPostGravityCheck && !anyFalling) {
+        this.pendingPostGravityCheck = false;
+        const fullRow = this.findLowestFullRow();
+        if (fullRow >= 0) {
+          this.evaluateRow(fullRow);
+        } else {
+          this.spawnNextPiece();
+        }
+      }
+
       const media = this.getMediaSource();
       const isAnimating =
         Boolean(this.slideAnim) ||
         Boolean(this.droppingAnim) ||
         Boolean(this.rowEvalAnim) ||
+        anyFalling ||
         now < this.shakeUntil ||
         Boolean(this.demoAnimator) ||
         this.animatedFrames.length > 1 ||
@@ -1322,6 +1482,36 @@ export class BlocksGifJigsaw {
     this.rafId = requestAnimationFrame(tick);
   }
 
+  private getSkippedSidesForCell(r: number, c: number, cell: PlacedBlock): Set<SideDir> | undefined {
+    const skip = new Set<SideDir>();
+    const localDirs: Array<{ dir: SideDir; dr0: number; dc0: number }> = [
+      { dir: 'top', dr0: -1, dc0: 0 },
+      { dir: 'right', dr0: 0, dc0: 1 },
+      { dir: 'bottom', dr0: 1, dc0: 0 },
+      { dir: 'left', dr0: 0, dc0: -1 },
+    ];
+
+    for (const { dir, dr0, dc0 } of localDirs) {
+      let dr = dr0;
+      let dc = dc0;
+      if (cell.rot === 1) {
+        dr = dc0;
+        dc = -dr0;
+      } else if (cell.rot === 2) {
+        dr = -dr0;
+        dc = -dc0;
+      } else if (cell.rot === 3) {
+        dr = -dc0;
+        dc = dr0;
+      }
+      const nb = this.grid[r + dr]?.[c + dc];
+      if (nb && nb.groupId === cell.groupId && cell.groupId > 0) {
+        skip.add(dir);
+      }
+    }
+    return skip.size > 0 ? skip : undefined;
+  }
+
   private drawPieceAt(
     ctx: CanvasRenderingContext2D,
     media: CanvasImageSource | null,
@@ -1333,6 +1523,7 @@ export class BlocksGifJigsaw {
       locked?: boolean;
       flashColor?: 'green' | 'red' | null;
       isActive?: boolean;
+      skipSideDirs?: Set<SideDir>;
     } = {}
   ): void {
     ctx.save();
@@ -1382,7 +1573,16 @@ export class BlocksGifJigsaw {
     } else {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
     }
-    ctx.stroke(def.path);
+
+    if (options.skipSideDirs && options.skipSideDirs.size > 0) {
+      for (const s of def.sidePaths) {
+        if (!options.skipSideDirs.has(s.dir)) {
+          ctx.stroke(s.path);
+        }
+      }
+    } else {
+      ctx.stroke(def.path);
+    }
     ctx.restore();
   }
 
@@ -1394,17 +1594,17 @@ export class BlocksGifJigsaw {
     ctx.fillStyle = this.isLightTheme ? '#ebedef' : '#1e1f22';
     ctx.fillRect(0, 0, this.boardW, this.boardH);
 
-    // Draw target puzzle grid frame
+    // Draw target puzzle area frame (without internal grid lines)
     ctx.save();
-    ctx.fillStyle = this.isLightTheme ? 'rgba(0, 0, 0, 0.05)' : 'rgba(255, 255, 255, 0.04)';
-    ctx.strokeStyle = this.isLightTheme ? 'rgba(0, 0, 0, 0.16)' : 'rgba(255, 255, 255, 0.14)';
+    ctx.fillStyle = this.isLightTheme ? 'rgba(0, 0, 0, 0.04)' : 'rgba(255, 255, 255, 0.03)';
+    ctx.strokeStyle = this.isLightTheme ? 'rgba(0, 0, 0, 0.14)' : 'rgba(255, 255, 255, 0.12)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.roundRect(this.gridX, this.gridY, this.puzzleW, this.puzzleH, 10);
     ctx.fill();
     ctx.stroke();
 
-    // Ghost / preview image inside grid
+    // Ghost / preview image inside board
     if (this.showGhost && media) {
       ctx.save();
       ctx.beginPath();
@@ -1418,36 +1618,18 @@ export class BlocksGifJigsaw {
     // Highlight active column and landing cell
     if (this.activePiece && !this.solved) {
       const colX = this.gridX + this.activePiece.col * this.cellW;
-      ctx.fillStyle = 'rgba(88, 101, 242, 0.10)';
+      ctx.fillStyle = 'rgba(88, 101, 242, 0.09)';
       ctx.fillRect(colX, this.gridY, this.cellW, this.puzzleH);
 
       const landRow = this.lowestEmptyRow(this.activePiece.col);
       if (landRow >= 0) {
         const landY = this.gridY + landRow * this.cellH;
-        ctx.fillStyle = 'rgba(88, 101, 242, 0.18)';
-        ctx.strokeStyle = 'rgba(88, 101, 242, 0.55)';
+        ctx.fillStyle = 'rgba(88, 101, 242, 0.16)';
+        ctx.strokeStyle = 'rgba(88, 101, 242, 0.5)';
         ctx.lineWidth = 1.5;
         ctx.fillRect(colX + 1, landY + 1, this.cellW - 2, this.cellH - 2);
         ctx.strokeRect(colX + 1, landY + 1, this.cellW - 2, this.cellH - 2);
       }
-    }
-
-    // Subtle grid lines
-    ctx.strokeStyle = this.isLightTheme ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.08)';
-    ctx.lineWidth = 1;
-    for (let c = 1; c < this.cols; c++) {
-      const x = this.gridX + c * this.cellW;
-      ctx.beginPath();
-      ctx.moveTo(x, this.gridY);
-      ctx.lineTo(x, this.gridY + this.puzzleH);
-      ctx.stroke();
-    }
-    for (let r = 1; r < this.rows; r++) {
-      const y = this.gridY + r * this.cellH;
-      ctx.beginPath();
-      ctx.moveTo(this.gridX, y);
-      ctx.lineTo(this.gridX + this.puzzleW, y);
-      ctx.stroke();
     }
     ctx.restore();
 
@@ -1459,11 +1641,23 @@ export class BlocksGifJigsaw {
         const def = this.pieceDefs[cell.pieceId];
         if (!def) continue;
         const cx = this.gridX + (c + 0.5) * this.cellW;
-        const cy = this.gridY + (r + 0.5) * this.cellH;
+        const targetCy = this.gridY + (r + 0.5) * this.cellH;
+        let cy = targetCy;
+        if (
+          cell.fallFromY !== undefined &&
+          cell.fallStartMs !== undefined &&
+          cell.fallDurationMs !== undefined
+        ) {
+          const t = Math.min(1, (now - cell.fallStartMs) / cell.fallDurationMs);
+          const eased = 1 - Math.pow(1 - t, 2);
+          cy = cell.fallFromY + (targetCy - cell.fallFromY) * eased;
+        }
         const flashColor = now < cell.flashUntil ? cell.flashColor : null;
+        const skipSideDirs = this.getSkippedSidesForCell(r, c, cell);
         this.drawPieceAt(ctx, media, def, cx, cy, cell.rot, {
           locked: cell.locked,
           flashColor,
+          skipSideDirs,
         });
       }
     }

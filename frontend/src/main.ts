@@ -777,9 +777,14 @@ function renderGameScreen(
           ${
             isBlocks && !alreadySolved
               ? `<div class="blocks-controls" id="blocksControls" aria-label="Block controls">
-                  <button type="button" class="btn blocks-ctrl-btn" id="blocksLeftBtn" aria-label="Move left" title="Move left (←)">◀</button>
-                  <button type="button" class="btn blocks-ctrl-btn blocks-ctrl-rotate" id="blocksRotateBtn" aria-label="Rotate 90 degrees" title="Rotate 90° (↑)">↻</button>
-                  <button type="button" class="btn blocks-ctrl-btn" id="blocksRightBtn" aria-label="Move right" title="Move right (→)">▶</button>
+                  <div class="blocks-controls-row">
+                    <button type="button" class="btn blocks-ctrl-btn" id="blocksLeftBtn" aria-label="Move left" title="Move left (←)">◀</button>
+                    <button type="button" class="btn blocks-ctrl-btn blocks-ctrl-rotate" id="blocksRotateBtn" aria-label="Rotate 90 degrees" title="Rotate 90° (↑)">↻</button>
+                    <button type="button" class="btn blocks-ctrl-btn" id="blocksRightBtn" aria-label="Move right" title="Move right (→)">▶</button>
+                  </div>
+                  <div class="blocks-controls-row">
+                    <button type="button" class="btn blocks-ctrl-btn blocks-ctrl-drop" id="blocksDropBtn" aria-label="Drop piece" title="Drop piece (↓)">▼</button>
+                  </div>
                 </div>`
               : ''
           }
@@ -920,6 +925,7 @@ function renderGameScreen(
     const leftBtn = document.getElementById('blocksLeftBtn') as HTMLButtonElement | null;
     const rotateBtn = document.getElementById('blocksRotateBtn') as HTMLButtonElement | null;
     const rightBtn = document.getElementById('blocksRightBtn') as HTMLButtonElement | null;
+    const dropBtn = document.getElementById('blocksDropBtn') as HTMLButtonElement | null;
 
     const blocksEngine = new BlocksGifJigsaw(canvas, puzzle, mediaSrc, {
       animatedImageSrc,
@@ -962,6 +968,9 @@ function renderGameScreen(
     });
     rightBtn?.addEventListener('click', () => {
       blocksEngine.moveRight();
+    });
+    dropBtn?.addEventListener('click', () => {
+      blocksEngine.dropPiece();
     });
   } else {
     activeEngine = new ClassicGifJigsaw(canvas, puzzle, mediaSrc, {
