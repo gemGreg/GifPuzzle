@@ -896,8 +896,8 @@ export class BlocksGifJigsaw {
     const centerX = Math.round((this.boardW - this.solvedPanelReserve) / 2);
     this.gridX = Math.round(centerX - this.puzzleW / 2);
     this.spawnCenterY = Math.round(topStart + spawnH * 0.5);
-    this.controlsCenterY = Math.round(topStart + spawnH + 10 + this.controlsH / 2);
-    this.gridY = Math.round(topStart + spawnH + controlsAndGaps);
+    this.gridY = Math.round(topStart + spawnH + 10);
+    this.controlsCenterY = Math.round(this.gridY + this.puzzleH + 12 + this.controlsH / 2);
 
     if (
       this.pieceDefs.length === 0 ||
