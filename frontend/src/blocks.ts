@@ -285,7 +285,14 @@ export class BlocksGifJigsaw {
     }
   }
 
+  private hidePreviewIfShown(): void {
+    if (this.showGhost) {
+      this.setShowGhost(false);
+    }
+  }
+
   public moveLeft(): void {
+    this.hidePreviewIfShown();
     if (this.inputLocked || this.solved || !this.activePiece || this.droppingAnim || this.rowEvalAnim) {
       return;
     }
@@ -307,6 +314,7 @@ export class BlocksGifJigsaw {
   }
 
   public moveRight(): void {
+    this.hidePreviewIfShown();
     if (this.inputLocked || this.solved || !this.activePiece || this.droppingAnim || this.rowEvalAnim) {
       return;
     }
@@ -328,6 +336,7 @@ export class BlocksGifJigsaw {
   }
 
   public rotatePiece(): void {
+    this.hidePreviewIfShown();
     if (this.inputLocked || this.solved || !this.activePiece || this.droppingAnim || this.rowEvalAnim) {
       return;
     }
@@ -337,6 +346,7 @@ export class BlocksGifJigsaw {
   }
 
   public dropPiece(): void {
+    this.hidePreviewIfShown();
     if (this.inputLocked || this.solved || !this.activePiece || this.droppingAnim || this.rowEvalAnim) {
       return;
     }
@@ -1301,6 +1311,7 @@ export class BlocksGifJigsaw {
   }
 
   private onPointerDown = (e: PointerEvent): void => {
+    this.hidePreviewIfShown();
     if (this.inputLocked || this.solved || !this.activePiece || this.droppingAnim || this.rowEvalAnim) {
       return;
     }
