@@ -56,6 +56,14 @@ function renderVerticalPaddedThumbPng(
 
 const appEl = document.getElementById('app')!;
 
+if (!document.getElementById('appVersion')) {
+  const versionEl = document.createElement('div');
+  versionEl.id = 'appVersion';
+  versionEl.className = 'app-version';
+  versionEl.textContent = `v${__APP_VERSION__}`;
+  document.body.appendChild(versionEl);
+}
+
 let currentUser: UserInfo = {
   id: 'guest',
   username: 'Guest',
