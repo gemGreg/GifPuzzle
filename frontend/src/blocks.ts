@@ -139,7 +139,7 @@ export class BlocksGifJigsaw {
   private gridY = 0;
   private spawnCenterY = 0;
   private controlsCenterY = 0;
-  private controlsH = 94;
+  private controlsH = 50;
 
   private pieceDefs: BlockPieceDef[] = [];
   private grid: (PlacedBlock | null)[][] = [];
@@ -868,7 +868,7 @@ export class BlocksGifJigsaw {
     this.canvas.style.width = `${this.boardW}px`;
     this.canvas.style.height = `${this.boardH}px`;
 
-    const topPad = 28;
+    const topPad = 42;
     const bottomPad = 14;
     const availW = Math.max(200, this.boardW - this.solvedPanelReserve - 24);
     const availH = Math.max(220, this.boardH - this.solvedPanelBottomReserve - topPad - bottomPad);
@@ -1020,33 +1020,35 @@ export class BlocksGifJigsaw {
         return def && def.row === this.rows - 1;
       });
     } else {
-      // Prefer pieces that fit directly into the lowest empty slot of any non-full column
+      const candidateSet = new Set<number>();
+
+      // Pieces that fit directly into the lowest empty slot of any non-full column
       for (let c = 0; c < this.cols; c++) {
         const emptyR = this.lowestEmptyRow(c);
         if (emptyR >= 0) {
           const targetId = emptyR * this.cols + c;
           if (poolSet.has(targetId)) {
-            candidates.push(targetId);
+            candidateSet.add(targetId);
           }
         }
       }
 
-      // Fallback: pieces that belong directly above any currently placed piece
-      if (candidates.length === 0) {
-        for (let r = 0; r < this.rows; r++) {
-          for (let c = 0; c < this.cols; c++) {
-            const cell = this.grid[r][c];
-            if (!cell) continue;
-            const def = this.pieceDefs[cell.pieceId];
-            if (def && def.row > 0) {
-              const aboveId = (def.row - 1) * this.cols + def.col;
-              if (poolSet.has(aboveId)) {
-                candidates.push(aboveId);
-              }
+      // Also include pieces that belong directly above any currently placed piece
+      for (let r = 0; r < this.rows; r++) {
+        for (let c = 0; c < this.cols; c++) {
+          const cell = this.grid[r][c];
+          if (!cell) continue;
+          const def = this.pieceDefs[cell.pieceId];
+          if (def && def.row > 0) {
+            const aboveId = (def.row - 1) * this.cols + def.col;
+            if (poolSet.has(aboveId)) {
+              candidateSet.add(aboveId);
             }
           }
         }
       }
+
+      candidates = Array.from(candidateSet);
 
       // Final fallback: any remaining piece in pool (preferring lower rows first)
       if (candidates.length === 0) {
@@ -1294,6 +1296,40 @@ export class BlocksGifJigsaw {
     this.callbacks.onProgress(placed, this.cols * this.rows, locked);
   }
 
+  private onPointerDown = (e: PointerEvent): void => {
+    if (this.inputLocked || this.solved || !this.activePiece || this.droppingAnim || this.rowEvalAnim) {
+      return;
+    }
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+    const rect = this.canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    // 1. Clicking on the active piece at the top drops it
+    const activeCenterX = this.gridX + (this.getCurrentVisualCol(performance.now()) + 0.5) * this.cellW;
+    const hitRadiusX = Math.max(this.cellW, this.cellH) * 0.72;
+    const hitRadiusY = Math.max(this.cellW, this.cellH) * 0.72;
+    if (
+      Math.abs(x - activeCenterX) <= hitRadiusX &&
+      Math.abs(y - this.spawnCenterY) <= hitRadiusY
+    ) {
+      this.dropPiece();
+      return;
+    }
+
+    // 2. Clicking on the target landing column on the bottom board drops it
+    const colX = this.gridX + this.activePiece.col * this.cellW;
+    if (
+      x >= colX &&
+      x <= colX + this.cellW &&
+      y >= this.gridY &&
+      y <= this.gridY + this.puzzleH
+    ) {
+      this.dropPiece();
+    }
+  };
+
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.inputLocked || this.solved) return;
     if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
@@ -1329,6 +1365,7 @@ export class BlocksGifJigsaw {
 
   private bindEvents(): void {
     const stage = this.canvas.parentElement ?? this.canvas;
+    this.canvas.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('keydown', this.onKeyDown);
     stage.addEventListener('wheel', this.onWheel, { passive: false });
     stage.addEventListener('touchstart', this.onTouchPreventZoom, { passive: false });
@@ -1339,6 +1376,7 @@ export class BlocksGifJigsaw {
 
   private unbindEvents(): void {
     const stage = this.canvas.parentElement ?? this.canvas;
+    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('keydown', this.onKeyDown);
     stage.removeEventListener('wheel', this.onWheel);
     stage.removeEventListener('touchstart', this.onTouchPreventZoom);
