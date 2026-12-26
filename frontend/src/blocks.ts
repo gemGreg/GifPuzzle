@@ -868,18 +868,20 @@ export class BlocksGifJigsaw {
     this.canvas.style.width = `${this.boardW}px`;
     this.canvas.style.height = `${this.boardH}px`;
 
+    const topPad = 28;
+    const bottomPad = 14;
     const availW = Math.max(200, this.boardW - this.solvedPanelReserve - 24);
-    const availH = Math.max(220, this.boardH - this.solvedPanelBottomReserve - 20);
+    const availH = Math.max(220, this.boardH - this.solvedPanelBottomReserve - topPad - bottomPad);
     const baseW = Math.max(64, this.puzzle.width || 480);
     const baseH = Math.max(64, this.puzzle.height || 360);
 
     const cellBase = Math.max(baseW / this.cols, baseH / this.rows);
-    const spawnFactor = 1.38;
+    const spawnFactor = 1.32;
     const controlsAndGaps = this.controlsH + 22;
 
     const scaleX = availW / baseW;
     const scaleY = Math.max(0.15, availH - controlsAndGaps) / (baseH + cellBase * spawnFactor);
-    const scale = Math.min(scaleX, scaleY);
+    const scale = Math.min(scaleX, scaleY) * 0.94;
 
     const prevPuzzleW = this.puzzleW;
     const prevPuzzleH = this.puzzleH;
@@ -891,7 +893,7 @@ export class BlocksGifJigsaw {
 
     const spawnH = Math.max(this.cellW, this.cellH) * spawnFactor;
     const totalStackH = spawnH + controlsAndGaps + this.puzzleH;
-    const topStart = Math.max(8, Math.round((availH - totalStackH) / 2) + 6);
+    const topStart = topPad + Math.max(0, Math.round((availH - totalStackH) / 2));
 
     const centerX = Math.round((this.boardW - this.solvedPanelReserve) / 2);
     this.gridX = Math.round(centerX - this.puzzleW / 2);
@@ -1526,12 +1528,14 @@ export class BlocksGifJigsaw {
       skipSideDirs?: Set<SideDir>;
     } = {}
   ): void {
+    const cellCenterX = (def.col + 0.5) * this.cellW;
+    const cellCenterY = (def.row + 0.5) * this.cellH;
     ctx.save();
     ctx.translate(targetCenterX, targetCenterY);
     if (rot !== 0) {
       ctx.rotate(rot * (Math.PI / 2));
     }
-    ctx.translate(-def.centerX, -def.centerY);
+    ctx.translate(-cellCenterX, -cellCenterY);
 
     if (options.isActive) {
       ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
