@@ -1022,25 +1022,29 @@ export class BlocksGifJigsaw {
     } else {
       const candidateSet = new Set<number>();
 
-      // Pieces that fit directly into the lowest empty slot of any non-full column
+      // Check each column's topmost piece:
+      // - Empty column -> bottom-edge piece (rows - 1, c)
+      // - Non-empty column -> only if the topmost piece is correctly placed, offer (topR - 1, c)
+      // - If the topmost piece is wrong, do NOT offer pieces for it or anything covered beneath it
       for (let c = 0; c < this.cols; c++) {
-        const emptyR = this.lowestEmptyRow(c);
-        if (emptyR >= 0) {
-          const targetId = emptyR * this.cols + c;
-          if (poolSet.has(targetId)) {
-            candidateSet.add(targetId);
+        let topR = -1;
+        for (let r = 0; r < this.rows; r++) {
+          if (this.grid[r][c] !== null) {
+            topR = r;
+            break;
           }
         }
-      }
 
-      // Also include pieces that belong directly above any currently placed piece
-      for (let r = 0; r < this.rows; r++) {
-        for (let c = 0; c < this.cols; c++) {
-          const cell = this.grid[r][c];
-          if (!cell) continue;
-          const def = this.pieceDefs[cell.pieceId];
-          if (def && def.row > 0) {
-            const aboveId = (def.row - 1) * this.cols + def.col;
+        if (topR === -1) {
+          const bottomId = (this.rows - 1) * this.cols + c;
+          if (poolSet.has(bottomId)) {
+            candidateSet.add(bottomId);
+          }
+        } else if (topR > 0) {
+          const topCell = this.grid[topR][c]!;
+          const isTopCorrect = topCell.pieceId === topR * this.cols + c && topCell.rot === 0;
+          if (isTopCorrect) {
+            const aboveId = (topR - 1) * this.cols + c;
             if (poolSet.has(aboveId)) {
               candidateSet.add(aboveId);
             }
@@ -1671,6 +1675,28 @@ export class BlocksGifJigsaw {
         ctx.lineWidth = 1.5;
         ctx.fillRect(colX + 1, landY + 1, this.cellW - 2, this.cellH - 2);
         ctx.strokeRect(colX + 1, landY + 1, this.cellW - 2, this.cellH - 2);
+
+        // Draw a crisp blue downward arrow in the target landing cell
+        const arrowCx = colX + this.cellW / 2;
+        const arrowCy = landY + this.cellH / 2;
+        const s = Math.min(this.cellW, this.cellH) * 0.28;
+        ctx.save();
+        ctx.strokeStyle = '#5865f2';
+        ctx.fillStyle = '#5865f2';
+        ctx.lineWidth = Math.max(2.5, s * 0.28);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(arrowCx, arrowCy - s * 0.85);
+        ctx.lineTo(arrowCx, arrowCy + s * 0.65);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(arrowCx - s * 0.65, arrowCy + s * 0.12);
+        ctx.lineTo(arrowCx, arrowCy + s * 0.85);
+        ctx.lineTo(arrowCx + s * 0.65, arrowCy + s * 0.12);
+        ctx.stroke();
+        ctx.restore();
       }
     }
     ctx.restore();
