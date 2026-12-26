@@ -1070,8 +1070,35 @@ export class BlocksGifJigsaw {
 
       candidates = Array.from(candidateSet);
 
-      // Final fallback: any remaining piece in pool (preferring lower rows first)
+      // No matching candidates available in pool: remove all incorrect pieces from the board
       if (candidates.length === 0) {
+        const now = performance.now();
+        const toRemove: Array<{ r: number; c: number }> = [];
+        for (let r = 0; r < this.rows; r++) {
+          for (let c = 0; c < this.cols; c++) {
+            const cell = this.grid[r][c];
+            if (!cell) continue;
+            if (cell.pieceId !== r * this.cols + c || cell.rot !== 0) {
+              toRemove.push({ r, c });
+              cell.locked = false;
+              cell.flashUntil = now + 360;
+              cell.flashColor = 'red';
+            }
+          }
+        }
+        if (toRemove.length > 0) {
+          this.playRowClearSound(false);
+          this.rowEvalAnim = {
+            toRemove,
+            startMs: now,
+            durationMs: 360,
+          };
+          this.activePiece = null;
+          this.boardDirty = true;
+          return;
+        }
+
+        // Safety fallback if board has no incorrect pieces
         const maxRow = Math.max(...this.pool.map((id) => this.pieceDefs[id]?.row ?? 0));
         candidates = this.pool.filter((id) => (this.pieceDefs[id]?.row ?? 0) === maxRow);
       }
