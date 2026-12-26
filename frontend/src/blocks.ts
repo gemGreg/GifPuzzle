@@ -1051,9 +1051,15 @@ export class BlocksGifJigsaw {
             candidateSet.add(bottomId);
           }
         } else if (topR > 0) {
-          const topCell = this.grid[topR][c]!;
-          const isTopCorrect = topCell.pieceId === topR * this.cols + c && topCell.rot === 0;
-          if (isTopCorrect) {
+          let isColumnStackValid = true;
+          for (let r = topR; r < this.rows; r++) {
+            const cell = this.grid[r][c];
+            if (!cell || cell.pieceId !== r * this.cols + c || cell.rot !== 0) {
+              isColumnStackValid = false;
+              break;
+            }
+          }
+          if (isColumnStackValid) {
             const aboveId = (topR - 1) * this.cols + c;
             if (poolSet.has(aboveId)) {
               candidateSet.add(aboveId);
