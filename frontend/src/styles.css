@@ -1114,12 +1114,23 @@ input {
   gap: 6px;
 }
 
+.custom-gif-preview.is-compact {
+  max-height: 140px;
+  min-height: 92px;
+}
+
+.custom-gif-preview.is-compact img,
+.custom-gif-preview.is-compact video,
+.custom-gif-preview.is-compact canvas {
+  max-height: 140px;
+}
+
 .custom-existing-item {
   width: 100%;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--bg-outer);
@@ -1127,6 +1138,21 @@ input {
   text-align: left;
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.custom-existing-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.custom-existing-stat.is-played {
+  color: var(--success);
+}
+
+.custom-existing-lb {
+  width: 100%;
 }
 
 .custom-existing-item:hover {

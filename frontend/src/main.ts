@@ -1350,21 +1350,43 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
                     : '24 pcs';
                 const hasPlayed = ch.myTimeMs !== null && ch.myTimeMs !== undefined;
                 const statusText = hasPlayed
-                  ? `✅ #${ch.myRank ?? 1} (${formatTime(ch.myTimeMs!)})`
+                  ? `✅ Played • #${ch.myRank ?? 1} (${formatTime(ch.myTimeMs!)})`
                   : ch.bestTimeMs !== null && ch.bestUsername
                   ? `🥇 ${formatTime(ch.bestTimeMs)} • ${escapeHtml(ch.bestUsername)}`
                   : 'Be the first to solve!';
                 const subText = `${ch.playerCount} ${
                   ch.playerCount === 1 ? 'player' : 'players'
                 } • ⏳ ${formatTimeLeft(ch.expiresAt)}`;
+
+                const scores = Array.isArray(ch.topScores) ? ch.topScores : [];
+                const medals = ['🥇', '🥈', '🥉'];
+                const lbHtml =
+                  scores.length > 0
+                    ? `<div class="challenge-leaderboard custom-existing-lb">${scores
+                        .map((s, idx) => {
+                          const prefix = medals[idx] ?? `#${idx + 1}`;
+                          const isMe = s.userId === currentUser.id;
+                          return `
+                            <div class="challenge-lb-row ${isMe ? 'me' : ''}">
+                              <span class="challenge-lb-name">${prefix} ${escapeHtml(s.username)}</span>
+                              <span class="challenge-lb-time">${formatTime(s.timeMs)}</span>
+                            </div>
+                          `;
+                        })
+                        .join('')}</div>`
+                    : '';
+
                 return `
                   <button type="button" class="custom-existing-item ${hasPlayed ? 'is-played' : ''}" data-challenge-id="${escapeHtml(ch.id)}" data-played="${hasPlayed ? '1' : '0'}">
-                    <span class="custom-existing-mode">${modeLabel}</span>
-                    <span class="custom-existing-info">
-                      <span class="custom-existing-stat">${statusText}</span>
-                      <span class="custom-existing-sub">${escapeHtml(subText)}</span>
-                    </span>
-                    <span class="custom-existing-cta">${hasPlayed ? 'Replay' : 'Play'}</span>
+                    <div class="custom-existing-top">
+                      <span class="custom-existing-mode">${modeLabel}</span>
+                      <span class="custom-existing-info">
+                        <span class="custom-existing-stat ${hasPlayed ? 'is-played' : ''}">${statusText}</span>
+                        <span class="custom-existing-sub">${escapeHtml(subText)}</span>
+                      </span>
+                      <span class="custom-existing-cta">${hasPlayed ? 'Replay' : 'Play'}</span>
+                    </div>
+                    ${lbHtml}
                   </button>
                 `;
               })
@@ -1398,7 +1420,7 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
             <p>${headerSub}</p>
           </div>
 
-          <div class="custom-gif-preview" id="customGifPreview"></div>
+          <div class="custom-gif-preview ${matchingChallenges.length > 0 ? 'is-compact' : ''}" id="customGifPreview"></div>
 
           ${existingListHtml}
 
