@@ -1376,8 +1376,15 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
                         .join('')}</div>`
                     : '';
 
+                const modeClass =
+                  ch.gameMode === 'blocks'
+                    ? 'is-mode-blocks'
+                    : ch.pieceCount === 48
+                    ? 'is-mode-48'
+                    : 'is-mode-24';
+
                 return `
-                  <button type="button" class="custom-existing-item ${hasPlayed ? 'is-played' : ''}" data-challenge-id="${escapeHtml(ch.id)}" data-played="${hasPlayed ? '1' : '0'}">
+                  <button type="button" class="custom-existing-item ${modeClass} ${hasPlayed ? 'is-played' : ''}" data-challenge-id="${escapeHtml(ch.id)}" data-played="${hasPlayed ? '1' : '0'}">
                     <div class="custom-existing-top">
                       <span class="custom-existing-mode">${modeLabel}</span>
                       <span class="custom-existing-info">

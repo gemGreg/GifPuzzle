@@ -1161,6 +1161,36 @@ input {
   background: rgba(88, 101, 242, 0.12);
 }
 
+.custom-existing-item.is-mode-24 {
+  background: rgba(88, 101, 242, 0.08);
+  border-color: rgba(88, 101, 242, 0.24);
+}
+
+.custom-existing-item.is-mode-48 {
+  background: rgba(250, 166, 26, 0.08);
+  border-color: rgba(250, 166, 26, 0.24);
+}
+
+.custom-existing-item.is-mode-blocks {
+  background: rgba(45, 212, 191, 0.08);
+  border-color: rgba(45, 212, 191, 0.24);
+}
+
+.custom-existing-item.is-mode-24:hover {
+  background: rgba(88, 101, 242, 0.14);
+  border-color: rgba(88, 101, 242, 0.45);
+}
+
+.custom-existing-item.is-mode-48:hover {
+  background: rgba(250, 166, 26, 0.14);
+  border-color: rgba(250, 166, 26, 0.45);
+}
+
+.custom-existing-item.is-mode-blocks:hover {
+  background: rgba(45, 212, 191, 0.14);
+  border-color: rgba(45, 212, 191, 0.45);
+}
+
 .custom-existing-item.is-played {
   border-color: rgba(87, 242, 135, 0.35);
 }
