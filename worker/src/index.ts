@@ -3608,17 +3608,6 @@ async function handleDiscordInteraction(
       }
     }
 
-    // If an active challenge for this exact image/GIF already exists in the channel,
-    // join that challenge instead of creating a duplicate!
-    let existingChallengeId: string | null = null;
-    if (channelId) {
-      try {
-        existingChallengeId = await findActiveChallengeByMediaUrl(env, channelId, extractedGif);
-      } catch (err) {
-        console.error('Failed to check existing channel challenge:', err);
-      }
-    }
-
     if (userId) {
       const now = Date.now();
       const chKey = channelId || 'any';
@@ -3635,15 +3624,15 @@ async function handleDiscordInteraction(
             .bind(
               userId,
               chKey,
-              existingChallengeId ?? '',
-              existingChallengeId ? null : JSON.stringify(extractedGif),
+              '',
+              JSON.stringify(extractedGif),
               now
             )
             .run();
         } else {
           memoryPendingLaunches.set(userId, {
-            puzzleId: existingChallengeId,
-            customGif: existingChallengeId ? null : extractedGif,
+            puzzleId: null,
+            customGif: extractedGif,
             createdAt: now,
           });
         }
@@ -3652,7 +3641,7 @@ async function handleDiscordInteraction(
       }
     }
 
-    // Type 12: LAUNCH_ACTIVITY — opens existing challenge or custom preview screen!
+    // Type 12: LAUNCH_ACTIVITY — opens custom preview / existing challenge picker screen!
     return jsonResponse({ type: 12 });
   }
 

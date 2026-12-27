@@ -73,8 +73,46 @@ let currentUser: UserInfo = {
 let currentChannelId: string | null = null;
 let currentUserActiveCount = 0;
 let currentChannelActiveCount = 0;
+let currentChannelActiveChallenges: ChannelChallengeItem[] = [];
 let selectedPieceCount: 24 | 48 = 24;
 let selectedGameMode: GameMode = 'classic';
+
+function normalizeMediaKey(rawUrl?: string | null): string {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl, window.location.origin);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const path = parsed.pathname;
+    if (
+      (host === 'cdn.discordapp.com' || host === 'media.discordapp.net') &&
+      (path.startsWith('/attachments/') || path.startsWith('/ephemeral-attachments/'))
+    ) {
+      return `discord-att:${path.toLowerCase()}`;
+    }
+    if (host === 'media.discordapp.net' && path.startsWith('/stickers/')) {
+      return `discord-stk:${path.toLowerCase()}`;
+    }
+    return `${host}${path}${parsed.search}`;
+  } catch {
+    return rawUrl.trim();
+  }
+}
+
+function findMatchingActiveChallenges(
+  gif: GifItem,
+  active: ChannelChallengeItem[]
+): ChannelChallengeItem[] {
+  const keys = new Set(
+    [gif.mediaUrl, gif.previewUrl].map((u) => normalizeMediaKey(u)).filter(Boolean)
+  );
+  return active.filter((ch) => {
+    if (gif.id && ch.klipyId && gif.id === ch.klipyId) return true;
+    return (
+      keys.has(normalizeMediaKey(ch.mediaUrl)) ||
+      keys.has(normalizeMediaKey(ch.previewUrl))
+    );
+  });
+}
 
 let activeEngine: ClassicGifJigsaw | BlocksGifJigsaw | null = null;
 let timerInterval: number | null = null;
@@ -292,7 +330,20 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
       <div class="gif-grid-wrap">
         <section id="challengesSection" style="display:none;">
           <h3 class="section-heading">🏆 Active Challenges in This Channel</h3>
-          <div class="challenges-strip" id="challengesStrip"></div>
+          <div class="mode-challenges-groups">
+            <div class="mode-challenges-group is-mode-24" id="challengesGroup24" style="display:none;">
+              <div class="mode-group-title">🧩 24 pcs — Classic</div>
+              <div class="challenges-strip" id="challengesStrip24"></div>
+            </div>
+            <div class="mode-challenges-group is-mode-48" id="challengesGroup48" style="display:none;">
+              <div class="mode-group-title">🔥 48 pcs — Hard</div>
+              <div class="challenges-strip" id="challengesStrip48"></div>
+            </div>
+            <div class="mode-challenges-group is-mode-blocks" id="challengesGroupBlocks" style="display:none;">
+              <div class="mode-group-title">🧱 blocks — Tetris</div>
+              <div class="challenges-strip" id="challengesStripBlocks"></div>
+            </div>
+          </div>
         </section>
 
         <section id="endedChallengesSection" style="display:none;">
@@ -347,22 +398,48 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
 
   const loadChallenges = async () => {
     const { active, ended } = await fetchChannelChallengeLists(currentChannelId, currentUser.id);
+    currentChannelActiveChallenges = active;
     currentChannelActiveCount = active.length;
     currentUserActiveCount = active.filter((ch) => ch.createdById === currentUser.id).length;
     const section = document.getElementById('challengesSection');
-    const strip = document.getElementById('challengesStrip');
+    const group24 = document.getElementById('challengesGroup24');
+    const strip24 = document.getElementById('challengesStrip24');
+    const group48 = document.getElementById('challengesGroup48');
+    const strip48 = document.getElementById('challengesStrip48');
+    const groupBlocks = document.getElementById('challengesGroupBlocks');
+    const stripBlocks = document.getElementById('challengesStripBlocks');
     const endedSection = document.getElementById('endedChallengesSection');
     const endedStrip = document.getElementById('endedChallengesStrip');
 
-    if (section && strip) {
+    if (section && group24 && strip24 && group48 && strip48 && groupBlocks && stripBlocks) {
       if (active.length === 0) {
         section.style.display = 'none';
       } else {
         section.style.display = 'block';
-        strip.innerHTML = '';
-        for (const ch of active) {
-          strip.appendChild(renderChallengeCard(ch, demoUpdaters, false));
-        }
+        const items24 = active.filter((ch) => ch.gameMode !== 'blocks' && ch.pieceCount !== 48);
+        const items48 = active.filter((ch) => ch.gameMode !== 'blocks' && ch.pieceCount === 48);
+        const itemsBlocks = active.filter((ch) => ch.gameMode === 'blocks');
+
+        const renderGroup = (
+          groupEl: HTMLElement,
+          stripEl: HTMLElement,
+          items: ChannelChallengeItem[]
+        ) => {
+          if (items.length === 0) {
+            groupEl.style.display = 'none';
+            stripEl.innerHTML = '';
+          } else {
+            groupEl.style.display = 'block';
+            stripEl.innerHTML = '';
+            for (const ch of items) {
+              stripEl.appendChild(renderChallengeCard(ch, demoUpdaters, false));
+            }
+          }
+        };
+
+        renderGroup(group24, strip24, items24);
+        renderGroup(group48, strip48, items48);
+        renderGroup(groupBlocks, stripBlocks, itemsBlocks);
       }
     }
 
@@ -684,6 +761,10 @@ function renderGifCards(
 
     card.addEventListener('click', async () => {
       if (card.dataset.busy === '1') return;
+      if (findMatchingActiveChallenges(gif, currentChannelActiveChallenges).length > 0) {
+        void renderCustomGifPreviewScreen(gif);
+        return;
+      }
       card.dataset.busy = '1';
       card.style.opacity = '0.6';
       const proceed = await confirmChallengeLimitBeforeStart();
@@ -1216,24 +1297,94 @@ function showVictoryPanel(
   }
 }
 
-function renderCustomGifPreviewScreen(gif: GifItem): void {
+async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
   cleanupGame();
   cleanupDemoPreviews();
 
   const resolvedGif: GifItem = { ...gif };
   const demoUpdaters: Array<(t: number) => void> = [];
 
-  // Refresh active challenge counts in background so post-solve "Open Challenge in Chat" limits are accurate
-  void fetchChannelChallengeLists(currentChannelId, currentUser.id).then(({ active }) => {
-    currentChannelActiveCount = active.length;
-    currentUserActiveCount = active.filter((ch) => ch.createdById === currentUser.id).length;
-  });
+  const { active } = currentChannelId
+    ? await fetchChannelChallengeLists(currentChannelId, currentUser.id)
+    : { active: [] };
+  currentChannelActiveChallenges = active;
+  currentChannelActiveCount = active.length;
+  currentUserActiveCount = active.filter((ch) => ch.createdById === currentUser.id).length;
+
+  const matchingChallenges = findMatchingActiveChallenges(resolvedGif, active);
+  const has24 = matchingChallenges.some((c) => c.gameMode !== 'blocks' && c.pieceCount !== 48);
+  const has48 = matchingChallenges.some((c) => c.gameMode !== 'blocks' && c.pieceCount === 48);
+  const hasBlocks = matchingChallenges.some((c) => c.gameMode === 'blocks');
+  const allModesTaken = has24 && has48 && hasBlocks;
+
+  if (
+    (selectedGameMode === 'classic' && selectedPieceCount === 24 && has24) ||
+    (selectedGameMode === 'classic' && selectedPieceCount === 48 && has48) ||
+    (selectedGameMode === 'blocks' && hasBlocks)
+  ) {
+    if (!has24) {
+      selectedGameMode = 'classic';
+      selectedPieceCount = 24;
+    } else if (!has48) {
+      selectedGameMode = 'classic';
+      selectedPieceCount = 48;
+    } else if (!hasBlocks) {
+      selectedGameMode = 'blocks';
+      selectedPieceCount = 24;
+    }
+  }
+
+  const existingListHtml =
+    matchingChallenges.length > 0
+      ? `
+        <div class="custom-existing-section">
+          <div class="custom-existing-heading">🏆 Active Challenges for This GIF</div>
+          <div class="custom-existing-list" id="customExistingList">
+            ${matchingChallenges
+              .map((ch) => {
+                const modeLabel =
+                  ch.gameMode === 'blocks'
+                    ? 'blocks'
+                    : ch.pieceCount === 48
+                    ? '48 pcs'
+                    : '24 pcs';
+                const hasPlayed = ch.myTimeMs !== null && ch.myTimeMs !== undefined;
+                const statusText = hasPlayed
+                  ? `✅ #${ch.myRank ?? 1} (${formatTime(ch.myTimeMs!)})`
+                  : ch.bestTimeMs !== null && ch.bestUsername
+                  ? `🥇 ${formatTime(ch.bestTimeMs)} • ${escapeHtml(ch.bestUsername)}`
+                  : 'Be the first to solve!';
+                const subText = `${ch.playerCount} ${
+                  ch.playerCount === 1 ? 'player' : 'players'
+                } • ⏳ ${formatTimeLeft(ch.expiresAt)}`;
+                return `
+                  <button type="button" class="custom-existing-item ${hasPlayed ? 'is-played' : ''}" data-challenge-id="${escapeHtml(ch.id)}" data-played="${hasPlayed ? '1' : '0'}">
+                    <span class="custom-existing-mode">${modeLabel}</span>
+                    <span class="custom-existing-info">
+                      <span class="custom-existing-stat">${statusText}</span>
+                      <span class="custom-existing-sub">${escapeHtml(subText)}</span>
+                    </span>
+                    <span class="custom-existing-cta">${hasPlayed ? 'Replay' : 'Play'}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      `
+      : '';
+
+  const headerTitle = matchingChallenges.length > 0 ? 'GIF Challenges' : 'Create Puzzle';
+  const headerSub =
+    matchingChallenges.length > 0
+      ? 'Join an existing challenge below or start a new mode.'
+      : 'Choose difficulty and solve to open a 24h challenge in this channel.';
 
   appEl.innerHTML = `
     <div class="screen">
       <header class="topbar">
         <div class="topbar-left">
-          <button class="btn" id="customBackBtn" type="button">← Browse GIFs</button>
+          <button class="btn" id="customBackBtn" type="button">← Main Menu</button>
         </div>
         <div class="topbar-right">
           ${renderUserPill()}
@@ -1243,42 +1394,55 @@ function renderCustomGifPreviewScreen(gif: GifItem): void {
       <div class="custom-gif-stage">
         <div class="custom-gif-card">
           <div class="custom-gif-header">
-            <h2>Create Puzzle</h2>
-            <p>Choose difficulty and solve to open a 24h challenge in this channel.</p>
+            <h2>${headerTitle}</h2>
+            <p>${headerSub}</p>
           </div>
 
           <div class="custom-gif-preview" id="customGifPreview"></div>
 
+          ${existingListHtml}
+
           <div class="custom-gif-pieces" role="group" aria-label="Puzzle mode">
             <button
               type="button"
-              class="btn custom-piece-btn ${selectedGameMode === 'classic' && selectedPieceCount === 24 ? 'btn-active' : ''}"
+              class="btn custom-piece-btn ${selectedGameMode === 'classic' && selectedPieceCount === 24 && !has24 ? 'btn-active' : ''} ${has24 ? 'is-disabled' : ''}"
               data-mode="classic"
               data-pieces="24"
+              ${has24 ? 'disabled' : ''}
             >
-              24 pcs <span class="custom-piece-sub">Classic (6×4)</span>
+              24 pcs <span class="custom-piece-sub">${has24 ? 'Already active' : 'Classic (6×4)'}</span>
             </button>
             <button
               type="button"
-              class="btn custom-piece-btn ${selectedGameMode === 'classic' && selectedPieceCount === 48 ? 'btn-active' : ''}"
+              class="btn custom-piece-btn ${selectedGameMode === 'classic' && selectedPieceCount === 48 && !has48 ? 'btn-active' : ''} ${has48 ? 'is-disabled' : ''}"
               data-mode="classic"
               data-pieces="48"
+              ${has48 ? 'disabled' : ''}
             >
-              48 pcs <span class="custom-piece-sub">Hard (8×6)</span>
+              48 pcs <span class="custom-piece-sub">${has48 ? 'Already active' : 'Hard (8×6)'}</span>
             </button>
             <button
               type="button"
-              class="btn custom-piece-btn ${selectedGameMode === 'blocks' ? 'btn-active' : ''}"
+              class="btn custom-piece-btn ${selectedGameMode === 'blocks' && !hasBlocks ? 'btn-active' : ''} ${hasBlocks ? 'is-disabled' : ''}"
               data-mode="blocks"
               data-pieces="24"
+              ${hasBlocks ? 'disabled' : ''}
             >
-              blocks <span class="custom-piece-sub">Tetris (6×4)</span>
+              blocks <span class="custom-piece-sub">${hasBlocks ? 'Already active' : 'Tetris (6×4)'}</span>
             </button>
           </div>
 
           <div class="custom-gif-actions">
-            <button class="btn btn-primary custom-gif-start-btn" id="customStartBtn" type="button">
-              Start Puzzle
+            <button
+              class="btn btn-primary custom-gif-start-btn"
+              id="customStartBtn"
+              type="button"
+              ${allModesTaken ? 'disabled' : ''}
+            >
+              ${allModesTaken ? 'All Modes Active' : 'Start New Mode'}
+            </button>
+            <button class="btn custom-gif-exit-btn" id="customExitBtn" type="button">
+              Main Menu
             </button>
           </div>
         </div>
@@ -1344,11 +1508,32 @@ function renderCustomGifPreviewScreen(gif: GifItem): void {
     demoPreviewRaf = requestAnimationFrame(animateDemos);
   }
 
+  const existingItems = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('.custom-existing-item')
+  );
+  for (const item of existingItems) {
+    item.addEventListener('click', async () => {
+      const challengeId = item.dataset.challengeId;
+      if (!challengeId || item.disabled) return;
+      item.disabled = true;
+      item.style.opacity = '0.6';
+      const payload = await fetchPuzzle(challengeId);
+      if (!payload || isPuzzleChallengeEnded(payload.puzzle)) {
+        showToast('This challenge has already ended.');
+        void renderPickerScreen();
+        return;
+      }
+      const forceReplay = item.dataset.played === '1';
+      renderGameScreen(payload, true, forceReplay);
+    });
+  }
+
   const pieceBtns = Array.from(
     document.querySelectorAll<HTMLButtonElement>('.custom-piece-btn')
   );
   for (const btn of pieceBtns) {
     btn.addEventListener('click', () => {
+      if (btn.disabled) return;
       selectedGameMode = btn.dataset.mode === 'blocks' ? 'blocks' : 'classic';
       selectedPieceCount = btn.dataset.pieces === '48' ? 48 : 24;
       for (const b of pieceBtns) {
@@ -1357,18 +1542,21 @@ function renderCustomGifPreviewScreen(gif: GifItem): void {
     });
   }
 
-  document.getElementById('customBackBtn')!.addEventListener('click', () => {
+  const exitToMenu = () => {
     void renderPickerScreen();
-  });
+  };
+  document.getElementById('customBackBtn')!.addEventListener('click', exitToMenu);
+  document.getElementById('customExitBtn')!.addEventListener('click', exitToMenu);
 
   const startBtn = document.getElementById('customStartBtn') as HTMLButtonElement;
   startBtn.addEventListener('click', async () => {
+    if (allModesTaken) return;
     startBtn.disabled = true;
     startBtn.textContent = 'Checking...';
     const proceed = await confirmChallengeLimitBeforeStart();
     if (!proceed) {
       startBtn.disabled = false;
-      startBtn.textContent = 'Start Puzzle';
+      startBtn.textContent = 'Start New Mode';
       return;
     }
     startBtn.textContent = 'Starting...';
@@ -1395,7 +1583,7 @@ async function checkAndOpenPendingLaunch(): Promise<boolean> {
     if (!pending) return false;
 
     if (pending.customGif) {
-      renderCustomGifPreviewScreen(pending.customGif);
+      await renderCustomGifPreviewScreen(pending.customGif);
       return true;
     }
 
