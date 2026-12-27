@@ -73,7 +73,6 @@ let currentUser: UserInfo = {
 let currentChannelId: string | null = null;
 let currentUserActiveCount = 0;
 let currentChannelActiveCount = 0;
-let currentChannelActiveChallenges: ChannelChallengeItem[] = [];
 let selectedPieceCount: 24 | 48 = 24;
 let selectedGameMode: GameMode = 'classic';
 
@@ -347,11 +346,6 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
             placeholder="Search KLIPY"
             value="${escapeHtml(initialQuery)}"
           />
-          <select class="select-input" id="pieceCountSelect" title="Game mode / piece count">
-            <option value="24" ${selectedGameMode === 'classic' && selectedPieceCount === 24 ? 'selected' : ''}>24 pcs</option>
-            <option value="48" ${selectedGameMode === 'classic' && selectedPieceCount === 48 ? 'selected' : ''}>48 pcs</option>
-            <option value="blocks" ${selectedGameMode === 'blocks' ? 'selected' : ''}>blocks</option>
-          </select>
           <button class="btn btn-primary" type="submit">Search</button>
           <button class="btn" type="button" id="trendingBtn">Trending</button>
         </form>
@@ -400,19 +394,8 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
 
   const searchForm = document.getElementById('searchForm') as HTMLFormElement;
   const searchInput = document.getElementById('searchInput') as HTMLInputElement;
-  const pieceCountSelect = document.getElementById('pieceCountSelect') as HTMLSelectElement;
   const trendingBtn = document.getElementById('trendingBtn') as HTMLButtonElement;
   const gifSectionHeading = document.getElementById('gifSectionHeading')!;
-
-  pieceCountSelect.addEventListener('change', () => {
-    if (pieceCountSelect.value === 'blocks') {
-      selectedGameMode = 'blocks';
-      selectedPieceCount = 24;
-    } else {
-      selectedGameMode = 'classic';
-      selectedPieceCount = pieceCountSelect.value === '48' ? 48 : 24;
-    }
-  });
 
   const demoUpdaters: Array<(t: number) => void> = [];
 
@@ -429,7 +412,6 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
 
   const loadChallenges = async () => {
     const { active, ended } = await fetchChannelChallengeLists(currentChannelId, currentUser.id);
-    currentChannelActiveChallenges = active;
     currentChannelActiveCount = active.length;
     currentUserActiveCount = active.filter((ch) => ch.createdById === currentUser.id).length;
     const section = document.getElementById('challengesSection');
@@ -790,28 +772,8 @@ function renderGifCards(
 
     card.appendChild(createThumbElement(gif.previewUrl, demoUpdaters));
 
-    card.addEventListener('click', async () => {
-      if (card.dataset.busy === '1') return;
-      if (findMatchingActiveChallenges(gif, currentChannelActiveChallenges).length > 0) {
-        void renderCustomGifPreviewScreen(gif);
-        return;
-      }
-      card.dataset.busy = '1';
-      card.style.opacity = '0.6';
-      const proceed = await confirmChallengeLimitBeforeStart();
-      if (!proceed) {
-        card.style.opacity = '1';
-        delete card.dataset.busy;
-        return;
-      }
-      const payload = await createPuzzle(
-        gif,
-        currentUser,
-        currentChannelId,
-        selectedPieceCount,
-        selectedGameMode
-      );
-      renderGameScreen(payload, false);
+    card.addEventListener('click', () => {
+      void renderCustomGifPreviewScreen(gif);
     });
 
     grid.appendChild(card);
@@ -1338,7 +1300,6 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
   const { active } = currentChannelId
     ? await fetchChannelChallengeLists(currentChannelId, currentUser.id)
     : { active: [] };
-  currentChannelActiveChallenges = active;
   currentChannelActiveCount = active.length;
   currentUserActiveCount = active.filter((ch) => ch.createdById === currentUser.id).length;
 
@@ -1519,7 +1480,7 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
             ${
               allModesTaken
                 ? ''
-                : `<button class="btn btn-primary custom-gif-start-btn" id="customStartBtn" type="button">Start New Mode</button>`
+                : `<button class="btn btn-primary custom-gif-start-btn" id="customStartBtn" type="button">Play</button>`
             }
             <button class="btn custom-gif-exit-btn ${allModesTaken ? 'is-full' : ''}" id="customExitBtn" type="button">
               Main Menu
@@ -1636,7 +1597,7 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
     const proceed = await confirmChallengeLimitBeforeStart();
     if (!proceed) {
       startBtn.disabled = false;
-      startBtn.textContent = 'Start New Mode';
+      startBtn.textContent = 'Play';
       return;
     }
     startBtn.textContent = 'Starting...';
