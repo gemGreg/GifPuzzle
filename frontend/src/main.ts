@@ -332,15 +332,15 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
           <h3 class="section-heading">🏆 Active Challenges in This Channel</h3>
           <div class="mode-challenges-groups">
             <div class="mode-challenges-group is-mode-24" id="challengesGroup24" style="display:none;">
-              <div class="mode-group-title">🧩 24 pcs — Classic</div>
+              <div class="mode-group-title">24 pcs — Classic</div>
               <div class="challenges-strip" id="challengesStrip24"></div>
             </div>
             <div class="mode-challenges-group is-mode-48" id="challengesGroup48" style="display:none;">
-              <div class="mode-group-title">🔥 48 pcs — Hard</div>
+              <div class="mode-group-title">48 pcs — Hard</div>
               <div class="challenges-strip" id="challengesStrip48"></div>
             </div>
             <div class="mode-challenges-group is-mode-blocks" id="challengesGroupBlocks" style="display:none;">
-              <div class="mode-group-title">🧱 blocks — Tetris</div>
+              <div class="mode-group-title">Blocks</div>
               <div class="challenges-strip" id="challengesStripBlocks"></div>
             </div>
           </div>
@@ -1344,10 +1344,10 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
               .map((ch) => {
                 const modeLabel =
                   ch.gameMode === 'blocks'
-                    ? 'blocks'
+                    ? 'Blocks'
                     : ch.pieceCount === 48
-                    ? '48 pcs'
-                    : '24 pcs';
+                    ? '48 pcs — Hard'
+                    : '24 pcs — Classic';
                 const hasPlayed = ch.myTimeMs !== null && ch.myTimeMs !== undefined;
                 const statusText = hasPlayed
                   ? `✅ Played • #${ch.myRank ?? 1} (${formatTime(ch.myTimeMs!)})`
@@ -1432,7 +1432,7 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
               data-pieces="24"
               ${hasBlocks ? 'disabled' : ''}
             >
-              blocks <span class="custom-piece-sub">${hasBlocks ? 'Already active' : 'Tetris (6×4)'}</span>
+              Blocks <span class="custom-piece-sub">${hasBlocks ? 'Already active' : '(6×4)'}</span>
             </button>
           </div>
       `;
