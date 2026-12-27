@@ -152,6 +152,12 @@ export class BlocksGifJigsaw {
   private pendingPostGravityCheck = false;
   private shakeUntil = 0;
 
+  private dragPointerId: number | null = null;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private dragLastStepX = 0;
+  private dragDidMove = false;
+
   private showGhost = false;
   private soundEnabled = true;
 
@@ -1384,24 +1390,85 @@ export class BlocksGifJigsaw {
       return;
     }
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (this.dragPointerId !== null) return;
 
     const rect = this.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    // 1. Clicking on the active piece at the top drops it
-    const activeCenterX = this.gridX + (this.getCurrentVisualCol(performance.now()) + 0.5) * this.cellW;
-    const hitRadiusX = Math.max(this.cellW, this.cellH) * 0.72;
-    const hitRadiusY = Math.max(this.cellW, this.cellH) * 0.72;
-    if (
-      Math.abs(x - activeCenterX) <= hitRadiusX &&
-      Math.abs(y - this.spawnCenterY) <= hitRadiusY
-    ) {
-      this.dropPiece();
+    this.dragPointerId = e.pointerId;
+    this.dragStartX = x;
+    this.dragStartY = y;
+    this.dragLastStepX = x;
+    this.dragDidMove = false;
+
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors
+    }
+  };
+
+  private onPointerMove = (e: PointerEvent): void => {
+    if (e.pointerId !== this.dragPointerId) return;
+    if (this.inputLocked || this.solved || !this.activePiece || this.droppingAnim || this.rowEvalAnim) {
       return;
     }
 
-    // 2. Clicking on the target landing column on the bottom board drops it
+    const rect = this.canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    if (!this.dragDidMove && Math.hypot(x - this.dragStartX, y - this.dragStartY) > 8) {
+      this.dragDidMove = true;
+    }
+
+    if (!this.dragDidMove) return;
+
+    const stepPx = Math.max(24, this.cellW * 0.72);
+    while (x - this.dragLastStepX >= stepPx) {
+      const prevCol = this.activePiece.col;
+      this.moveRight();
+      this.dragLastStepX += stepPx;
+      if (this.activePiece.col === prevCol) {
+        this.dragLastStepX = x;
+        break;
+      }
+    }
+    while (this.dragLastStepX - x >= stepPx) {
+      const prevCol = this.activePiece.col;
+      this.moveLeft();
+      this.dragLastStepX -= stepPx;
+      if (this.activePiece.col === prevCol) {
+        this.dragLastStepX = x;
+        break;
+      }
+    }
+  };
+
+  private onPointerUp = (e: PointerEvent): void => {
+    if (e.pointerId !== this.dragPointerId) return;
+    const didMove = this.dragDidMove;
+    this.dragPointerId = null;
+    this.dragDidMove = false;
+
+    try {
+      if (this.canvas.hasPointerCapture(e.pointerId)) {
+        this.canvas.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
+
+    if (didMove || this.inputLocked || this.solved || !this.activePiece || this.droppingAnim || this.rowEvalAnim) {
+      return;
+    }
+
+    const rect = this.canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    // Only tapping the active column on the playing board drops the piece
     const colX = this.gridX + this.activePiece.col * this.cellW;
     if (
       x >= colX &&
@@ -1411,6 +1478,12 @@ export class BlocksGifJigsaw {
     ) {
       this.dropPiece();
     }
+  };
+
+  private onPointerCancel = (e: PointerEvent): void => {
+    if (e.pointerId !== this.dragPointerId) return;
+    this.dragPointerId = null;
+    this.dragDidMove = false;
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -1449,6 +1522,9 @@ export class BlocksGifJigsaw {
   private bindEvents(): void {
     const stage = this.canvas.parentElement ?? this.canvas;
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    this.canvas.addEventListener('pointermove', this.onPointerMove);
+    this.canvas.addEventListener('pointerup', this.onPointerUp);
+    this.canvas.addEventListener('pointercancel', this.onPointerCancel);
     window.addEventListener('keydown', this.onKeyDown);
     stage.addEventListener('wheel', this.onWheel, { passive: false });
     stage.addEventListener('touchstart', this.onTouchPreventZoom, { passive: false });
@@ -1460,6 +1536,9 @@ export class BlocksGifJigsaw {
   private unbindEvents(): void {
     const stage = this.canvas.parentElement ?? this.canvas;
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    this.canvas.removeEventListener('pointermove', this.onPointerMove);
+    this.canvas.removeEventListener('pointerup', this.onPointerUp);
+    this.canvas.removeEventListener('pointercancel', this.onPointerCancel);
     window.removeEventListener('keydown', this.onKeyDown);
     stage.removeEventListener('wheel', this.onWheel);
     stage.removeEventListener('touchstart', this.onTouchPreventZoom);
