@@ -332,11 +332,11 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
           <h3 class="section-heading">🏆 Active Challenges in This Channel</h3>
           <div class="mode-challenges-groups">
             <div class="mode-challenges-group is-mode-24" id="challengesGroup24" style="display:none;">
-              <div class="mode-group-title">24 pcs — Classic</div>
+              <div class="mode-group-title">24 classic</div>
               <div class="challenges-strip" id="challengesStrip24"></div>
             </div>
             <div class="mode-challenges-group is-mode-48" id="challengesGroup48" style="display:none;">
-              <div class="mode-group-title">48 pcs — Hard</div>
+              <div class="mode-group-title">48 hard</div>
               <div class="challenges-strip" id="challengesStrip48"></div>
             </div>
             <div class="mode-challenges-group is-mode-blocks" id="challengesGroupBlocks" style="display:none;">
@@ -1346,8 +1346,8 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
                   ch.gameMode === 'blocks'
                     ? 'Blocks'
                     : ch.pieceCount === 48
-                    ? '48 pcs — Hard'
-                    : '24 pcs — Classic';
+                    ? '48 hard'
+                    : '24 classic';
                 const hasPlayed = ch.myTimeMs !== null && ch.myTimeMs !== undefined;
                 const statusText = hasPlayed
                   ? `✅ Played • #${ch.myRank ?? 1} (${formatTime(ch.myTimeMs!)})`
