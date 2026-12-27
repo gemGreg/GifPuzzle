@@ -1571,6 +1571,22 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
   });
 }
 
+async function openGifChallengesForSolvedPuzzle(payload: PuzzlePayload): Promise<void> {
+  if (!currentChannelId && payload.puzzle.channelId) {
+    currentChannelId = payload.puzzle.channelId;
+  }
+  const gifFromPuzzle: GifItem = {
+    id: payload.puzzle.klipyId || payload.puzzle.id,
+    title: payload.puzzle.title,
+    mediaUrl: payload.puzzle.mediaUrl,
+    previewUrl: payload.puzzle.previewUrl,
+    thumbUrl: payload.puzzle.thumbUrl,
+    width: payload.puzzle.width,
+    height: payload.puzzle.height,
+  };
+  await renderCustomGifPreviewScreen(gifFromPuzzle);
+}
+
 let checkingPendingLaunch = false;
 
 async function checkAndOpenPendingLaunch(): Promise<boolean> {
@@ -1592,8 +1608,7 @@ async function checkAndOpenPendingLaunch(): Promise<boolean> {
     if (payload && !isPuzzleChallengeEnded(payload.puzzle)) {
       const alreadySolved = payload.scores.some((s) => s.userId === currentUser.id);
       if (alreadySolved) {
-        showToast('You already solved this challenge!');
-        await renderPickerScreen();
+        await openGifChallengesForSolvedPuzzle(payload);
         return true;
       }
       renderGameScreen(payload, true);
@@ -1630,8 +1645,7 @@ async function bootstrap(): Promise<void> {
       if (payload && !isPuzzleChallengeEnded(payload.puzzle)) {
         const alreadySolved = payload.scores.some((s) => s.userId === currentUser.id);
         if (alreadySolved) {
-          showToast('You already solved this challenge!');
-          await renderPickerScreen();
+          await openGifChallengesForSolvedPuzzle(payload);
         } else {
           renderGameScreen(payload, true);
         }
