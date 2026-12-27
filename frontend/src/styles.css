@@ -1001,12 +1001,13 @@ input {
   flex: 1;
   overflow-y: auto;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   padding: 20px 16px max(20px, env(safe-area-inset-bottom));
 }
 
 .custom-gif-card {
+  margin: auto 0;
   width: 100%;
   max-width: 460px;
   background: var(--bg-panel);
@@ -1217,6 +1218,10 @@ input {
   flex-shrink: 0;
   padding: 11px 14px;
   font-size: 14px;
+}
+
+.custom-gif-exit-btn.is-full {
+  width: 100%;
 }
 
 .blocks-controls {

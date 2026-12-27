@@ -1397,33 +1397,15 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
       : '';
 
   const headerTitle = matchingChallenges.length > 0 ? 'GIF Challenges' : 'Create Puzzle';
-  const headerSub =
-    matchingChallenges.length > 0
-      ? 'Join an existing challenge below or start a new mode.'
-      : 'Choose difficulty and solve to open a 24h challenge in this channel.';
+  const headerSub = allModesTaken
+    ? 'All modes are active for this GIF — pick one below to play.'
+    : matchingChallenges.length > 0
+    ? 'Join an existing challenge below or start a new mode.'
+    : 'Choose difficulty and solve to open a 24h challenge in this channel.';
 
-  appEl.innerHTML = `
-    <div class="screen">
-      <header class="topbar">
-        <div class="topbar-left">
-          <button class="btn" id="customBackBtn" type="button">← Main Menu</button>
-        </div>
-        <div class="topbar-right">
-          ${renderUserPill()}
-        </div>
-      </header>
-
-      <div class="custom-gif-stage">
-        <div class="custom-gif-card">
-          <div class="custom-gif-header">
-            <h2>${headerTitle}</h2>
-            <p>${headerSub}</p>
-          </div>
-
-          <div class="custom-gif-preview ${matchingChallenges.length > 0 ? 'is-compact' : ''}" id="customGifPreview"></div>
-
-          ${existingListHtml}
-
+  const modeButtonsHtml = allModesTaken
+    ? ''
+    : `
           <div class="custom-gif-pieces" role="group" aria-label="Puzzle mode">
             <button
               type="button"
@@ -1453,17 +1435,39 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
               blocks <span class="custom-piece-sub">${hasBlocks ? 'Already active' : 'Tetris (6×4)'}</span>
             </button>
           </div>
+      `;
+
+  appEl.innerHTML = `
+    <div class="screen">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="btn" id="customBackBtn" type="button">← Main Menu</button>
+        </div>
+        <div class="topbar-right">
+          ${renderUserPill()}
+        </div>
+      </header>
+
+      <div class="custom-gif-stage">
+        <div class="custom-gif-card">
+          <div class="custom-gif-header">
+            <h2>${headerTitle}</h2>
+            <p>${headerSub}</p>
+          </div>
+
+          <div class="custom-gif-preview ${matchingChallenges.length > 0 ? 'is-compact' : ''}" id="customGifPreview"></div>
+
+          ${existingListHtml}
+
+          ${modeButtonsHtml}
 
           <div class="custom-gif-actions">
-            <button
-              class="btn btn-primary custom-gif-start-btn"
-              id="customStartBtn"
-              type="button"
-              ${allModesTaken ? 'disabled' : ''}
-            >
-              ${allModesTaken ? 'All Modes Active' : 'Start New Mode'}
-            </button>
-            <button class="btn custom-gif-exit-btn" id="customExitBtn" type="button">
+            ${
+              allModesTaken
+                ? ''
+                : `<button class="btn btn-primary custom-gif-start-btn" id="customStartBtn" type="button">Start New Mode</button>`
+            }
+            <button class="btn custom-gif-exit-btn ${allModesTaken ? 'is-full' : ''}" id="customExitBtn" type="button">
               Main Menu
             </button>
           </div>
@@ -1570,8 +1574,8 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
   document.getElementById('customBackBtn')!.addEventListener('click', exitToMenu);
   document.getElementById('customExitBtn')!.addEventListener('click', exitToMenu);
 
-  const startBtn = document.getElementById('customStartBtn') as HTMLButtonElement;
-  startBtn.addEventListener('click', async () => {
+  const startBtn = document.getElementById('customStartBtn') as HTMLButtonElement | null;
+  startBtn?.addEventListener('click', async () => {
     if (allModesTaken) return;
     startBtn.disabled = true;
     startBtn.textContent = 'Checking...';
