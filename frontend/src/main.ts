@@ -944,12 +944,8 @@ function renderGameScreen(
         if (leftBtn) leftBtn.disabled = col <= 0;
         if (rightBtn) rightBtn.disabled = col >= cols - 1;
       },
-      onProgress: (placedCount, totalPieces, lockedCount) => {
-        progressText.textContent = alreadySolved
-          ? `${totalPieces} / ${totalPieces}`
-          : lockedCount > 0
-          ? `${placedCount} / ${totalPieces} (${lockedCount} ✓)`
-          : `${placedCount} / ${totalPieces}`;
+      onProgress: (placedCount, totalPieces) => {
+        progressText.textContent = `${placedCount} / ${totalPieces}`;
       },
       onPreviewChange: (showing) => {
         ghostEnabled = showing;
