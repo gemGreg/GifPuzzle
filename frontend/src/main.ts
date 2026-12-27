@@ -624,8 +624,8 @@ function renderChallengeCard(
     ? 'challenge-card is-played'
     : 'challenge-card';
 
-  const topRow = document.createElement('div');
-  topRow.className = 'challenge-card-top';
+  const body = document.createElement('div');
+  body.className = 'challenge-body';
 
   const thumb = document.createElement('div');
   thumb.className = 'challenge-thumb';
@@ -666,9 +666,7 @@ function renderChallengeCard(
     `;
   }
 
-  topRow.appendChild(thumb);
-  topRow.appendChild(meta);
-  card.appendChild(topRow);
+  body.appendChild(meta);
 
   // Leaderboard list (shows up to 5 rows, scrollable for all players)
   const scores = Array.isArray(ch.topScores) ? ch.topScores : [];
@@ -695,8 +693,11 @@ function renderChallengeCard(
         }
       });
     }
-    card.appendChild(lb);
+    body.appendChild(lb);
   }
+
+  card.appendChild(thumb);
+  card.appendChild(body);
 
   // Ended challenges are read-only (no cancel button, no click handler)
   if (isEnded) {
