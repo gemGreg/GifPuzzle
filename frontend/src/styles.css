@@ -283,12 +283,43 @@ input {
 }
 
 .mode-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
   color: var(--text-muted);
   margin: 0 0 10px;
+}
+
+.mode-title-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.mode-title-icon.is-mode-24 {
+  background: rgba(88, 101, 242, 0.22);
+  color: #a8b3ff;
+  border-color: rgba(88, 101, 242, 0.45);
+}
+
+.mode-title-icon.is-mode-48 {
+  background: rgba(250, 166, 26, 0.22);
+  color: #ffd070;
+  border-color: rgba(250, 166, 26, 0.45);
+}
+
+.mode-title-icon.is-mode-blocks {
+  background: rgba(45, 212, 191, 0.22);
+  color: #79f2e2;
+  border-color: rgba(45, 212, 191, 0.45);
 }
 
 .challenge-card {
@@ -1083,6 +1114,29 @@ input {
   color: var(--text-muted);
 }
 
+.custom-piece-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 2px;
+}
+
+.custom-piece-icon.is-mode-24 {
+  color: #a8b3ff;
+}
+
+.custom-piece-icon.is-mode-48 {
+  color: #ffd070;
+}
+
+.custom-piece-icon.is-mode-blocks {
+  color: #79f2e2;
+}
+
+.custom-piece-btn.btn-active .custom-piece-icon {
+  color: #ffffff;
+}
+
 .custom-piece-btn.btn-active .custom-piece-sub {
   color: rgba(255, 255, 255, 0.82);
 }
@@ -1129,8 +1183,9 @@ input {
 .custom-existing-item {
   width: 100%;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--border);
@@ -1139,6 +1194,43 @@ input {
   text-align: left;
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.custom-existing-icon {
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.custom-existing-icon.is-mode-24 {
+  background: rgba(88, 101, 242, 0.22);
+  color: #a8b3ff;
+  border-color: rgba(88, 101, 242, 0.45);
+}
+
+.custom-existing-icon.is-mode-48 {
+  background: rgba(250, 166, 26, 0.22);
+  color: #ffd070;
+  border-color: rgba(250, 166, 26, 0.45);
+}
+
+.custom-existing-icon.is-mode-blocks {
+  background: rgba(45, 212, 191, 0.22);
+  color: #79f2e2;
+  border-color: rgba(45, 212, 191, 0.45);
+}
+
+.custom-existing-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .custom-existing-top {
@@ -1154,6 +1246,12 @@ input {
 
 .custom-existing-lb {
   width: 100%;
+}
+
+.custom-existing-lb .challenge-lb-name {
+  flex: 1;
+  min-width: 0;
+  max-width: 145px;
 }
 
 .custom-existing-item:hover {
@@ -1193,16 +1291,6 @@ input {
 
 .custom-existing-item.is-played {
   border-color: rgba(87, 242, 135, 0.35);
-}
-
-.custom-existing-mode {
-  flex-shrink: 0;
-  padding: 3px 8px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
-  background: rgba(88, 101, 242, 0.22);
-  color: #dee0fc;
 }
 
 .custom-existing-info {

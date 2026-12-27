@@ -114,6 +114,37 @@ function findMatchingActiveChallenges(
   });
 }
 
+function renderModeSquareIcon(mode: '24' | '48' | 'blocks', size = 28): string {
+  if (mode === '24') {
+    return `
+      <svg viewBox="0 0 36 36" width="${size}" height="${size}" aria-hidden="true">
+        <path d="M9 12h5.2a2.7 2.7 0 1 1 5.6 0H25v5.2a2.7 2.7 0 1 1 0 5.6V28H19.8a2.7 2.7 0 1 0-5.6 0H9v-5.2a2.7 2.7 0 1 0 0-5.6V12z"
+              fill="currentColor" stroke="rgba(255,255,255,0.35)" stroke-width="1" stroke-linejoin="round"/>
+      </svg>
+    `;
+  }
+  if (mode === '48') {
+    return `
+      <svg viewBox="0 0 36 36" width="${size}" height="${size}" aria-hidden="true">
+        <path d="M12.5 5.5h3.2a1.7 1.7 0 1 1 3.6 0h3.2v3.2a1.7 1.7 0 1 1 0 3.6v3.2h-3.2a1.7 1.7 0 1 0-3.6 0h-3.2v-3.2a1.7 1.7 0 1 0 0-3.6V5.5z"
+              fill="currentColor" stroke="rgba(255,255,255,0.35)" stroke-width="0.9" stroke-linejoin="round"/>
+        <path d="M5 18.5h3.2a1.7 1.7 0 1 1 3.6 0H15v3.2a1.7 1.7 0 1 1 0 3.6v3.2h-3.2a1.7 1.7 0 1 0-3.6 0H5v-3.2a1.7 1.7 0 1 0 0-3.6v-3.2z"
+              fill="currentColor" stroke="rgba(255,255,255,0.35)" stroke-width="0.9" stroke-linejoin="round"/>
+        <path d="M20 18.5h3.2a1.7 1.7 0 1 1 3.6 0H30v3.2a1.7 1.7 0 1 1 0 3.6v3.2h-3.2a1.7 1.7 0 1 0-3.6 0H20v-3.2a1.7 1.7 0 1 0 0-3.6v-3.2z"
+              fill="currentColor" stroke="rgba(255,255,255,0.35)" stroke-width="0.9" stroke-linejoin="round"/>
+      </svg>
+    `;
+  }
+  return `
+    <svg viewBox="0 0 36 36" width="${size}" height="${size}" aria-hidden="true">
+      <rect x="6" y="10" width="8" height="8" rx="1.6" fill="currentColor" stroke="rgba(255,255,255,0.4)" stroke-width="1"/>
+      <rect x="14" y="10" width="8" height="8" rx="1.6" fill="currentColor" stroke="rgba(255,255,255,0.4)" stroke-width="1"/>
+      <rect x="14" y="18" width="8" height="8" rx="1.6" fill="currentColor" stroke="rgba(255,255,255,0.4)" stroke-width="1"/>
+      <rect x="22" y="18" width="8" height="8" rx="1.6" fill="currentColor" stroke="rgba(255,255,255,0.4)" stroke-width="1"/>
+    </svg>
+  `;
+}
+
 let activeEngine: ClassicGifJigsaw | BlocksGifJigsaw | null = null;
 let timerInterval: number | null = null;
 let countdownTimer: number | null = null;
@@ -332,15 +363,15 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
           <h3 class="section-heading">🏆 Active Challenges in This Channel</h3>
           <div class="mode-challenges-groups">
             <div class="mode-challenges-group is-mode-24" id="challengesGroup24" style="display:none;">
-              <div class="mode-group-title">24 classic</div>
+              <div class="mode-group-title"><span class="mode-title-icon is-mode-24">${renderModeSquareIcon('24', 18)}</span><span>24 classic</span></div>
               <div class="challenges-strip" id="challengesStrip24"></div>
             </div>
             <div class="mode-challenges-group is-mode-48" id="challengesGroup48" style="display:none;">
-              <div class="mode-group-title">48 hard</div>
+              <div class="mode-group-title"><span class="mode-title-icon is-mode-48">${renderModeSquareIcon('48', 18)}</span><span>48 hard</span></div>
               <div class="challenges-strip" id="challengesStrip48"></div>
             </div>
             <div class="mode-challenges-group is-mode-blocks" id="challengesGroupBlocks" style="display:none;">
-              <div class="mode-group-title">Blocks</div>
+              <div class="mode-group-title"><span class="mode-title-icon is-mode-blocks">${renderModeSquareIcon('blocks', 18)}</span><span>Blocks</span></div>
               <div class="challenges-strip" id="challengesStripBlocks"></div>
             </div>
           </div>
@@ -1342,10 +1373,16 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
           <div class="custom-existing-list" id="customExistingList">
             ${matchingChallenges
               .map((ch) => {
-                const modeLabel =
+                const modeKey: '24' | '48' | 'blocks' =
                   ch.gameMode === 'blocks'
-                    ? 'Blocks'
+                    ? 'blocks'
                     : ch.pieceCount === 48
+                    ? '48'
+                    : '24';
+                const modeTitle =
+                  modeKey === 'blocks'
+                    ? 'Blocks'
+                    : modeKey === '48'
                     ? '48 hard'
                     : '24 classic';
                 const hasPlayed = ch.myTimeMs !== null && ch.myTimeMs !== undefined;
@@ -1377,23 +1414,27 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
                     : '';
 
                 const modeClass =
-                  ch.gameMode === 'blocks'
+                  modeKey === 'blocks'
                     ? 'is-mode-blocks'
-                    : ch.pieceCount === 48
+                    : modeKey === '48'
                     ? 'is-mode-48'
                     : 'is-mode-24';
 
                 return `
-                  <button type="button" class="custom-existing-item ${modeClass} ${hasPlayed ? 'is-played' : ''}" data-challenge-id="${escapeHtml(ch.id)}" data-played="${hasPlayed ? '1' : '0'}">
-                    <div class="custom-existing-top">
-                      <span class="custom-existing-mode">${modeLabel}</span>
-                      <span class="custom-existing-info">
-                        <span class="custom-existing-stat ${hasPlayed ? 'is-played' : ''}">${statusText}</span>
-                        <span class="custom-existing-sub">${escapeHtml(subText)}</span>
+                  <button type="button" class="custom-existing-item ${modeClass} ${hasPlayed ? 'is-played' : ''}" data-challenge-id="${escapeHtml(ch.id)}" data-played="${hasPlayed ? '1' : '0'}" title="${modeTitle}">
+                    <span class="custom-existing-icon ${modeClass}" aria-label="${modeTitle}">
+                      ${renderModeSquareIcon(modeKey)}
+                    </span>
+                    <span class="custom-existing-body">
+                      <span class="custom-existing-top">
+                        <span class="custom-existing-info">
+                          <span class="custom-existing-stat ${hasPlayed ? 'is-played' : ''}">${statusText}</span>
+                          <span class="custom-existing-sub">${escapeHtml(subText)}</span>
+                        </span>
+                        <span class="custom-existing-cta">${hasPlayed ? 'Replay' : 'Play'}</span>
                       </span>
-                      <span class="custom-existing-cta">${hasPlayed ? 'Replay' : 'Play'}</span>
-                    </div>
-                    ${lbHtml}
+                      ${lbHtml}
+                    </span>
                   </button>
                 `;
               })
@@ -1421,7 +1462,9 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
               data-pieces="24"
               ${has24 ? 'disabled' : ''}
             >
-              24 pcs <span class="custom-piece-sub">${has24 ? 'Already active' : 'Classic (6×4)'}</span>
+              <span class="custom-piece-icon is-mode-24">${renderModeSquareIcon('24', 22)}</span>
+              <span>24 pcs</span>
+              <span class="custom-piece-sub">${has24 ? 'Already active' : 'Classic (6×4)'}</span>
             </button>
             <button
               type="button"
@@ -1430,7 +1473,9 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
               data-pieces="48"
               ${has48 ? 'disabled' : ''}
             >
-              48 pcs <span class="custom-piece-sub">${has48 ? 'Already active' : 'Hard (8×6)'}</span>
+              <span class="custom-piece-icon is-mode-48">${renderModeSquareIcon('48', 22)}</span>
+              <span>48 pcs</span>
+              <span class="custom-piece-sub">${has48 ? 'Already active' : 'Hard (8×6)'}</span>
             </button>
             <button
               type="button"
@@ -1439,7 +1484,9 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
               data-pieces="24"
               ${hasBlocks ? 'disabled' : ''}
             >
-              Blocks <span class="custom-piece-sub">${hasBlocks ? 'Already active' : '(6×4)'}</span>
+              <span class="custom-piece-icon is-mode-blocks">${renderModeSquareIcon('blocks', 22)}</span>
+              <span>Blocks</span>
+              <span class="custom-piece-sub">${hasBlocks ? 'Already active' : '(6×4)'}</span>
             </button>
           </div>
       `;
