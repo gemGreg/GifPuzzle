@@ -101,7 +101,7 @@ export interface BlocksCallbacks {
   onProgress: (placedCount: number, totalPieces: number, lockedCount: number) => void;
   onSolved: (elapsedMs: number) => void;
   onPreviewChange?: (showing: boolean) => void;
-  onLayoutChange?: (controlsTopPx: number, controlsCenterXPx: number) => void;
+  onLayoutChange?: (controlsTopPx: number, controlsCenterXPx: number, isSideControls: boolean) => void;
   onActiveColumnChange?: (col: number, cols: number) => void;
   onReady?: () => void;
   onError?: (message: string) => void;
@@ -878,26 +878,43 @@ export class BlocksGifJigsaw {
     this.canvas.style.width = `${this.boardW}px`;
     this.canvas.style.height = `${this.boardH}px`;
 
-    const topPad = 42;
-    const bottomPad = 14;
-    const availW = Math.max(200, this.boardW - this.solvedPanelReserve - 24);
-    const availH = Math.max(220, this.boardH - this.solvedPanelBottomReserve - topPad - bottomPad);
+    const isCoarsePointer =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    const isMobileLandscape =
+      this.boardW > this.boardH && (isCoarsePointer || this.boardH <= 500);
+
+    const rightControlsW = isMobileLandscape
+      ? Math.min(176, Math.max(152, Math.round(this.boardW * 0.22)))
+      : 0;
+
+    const topPad = isMobileLandscape ? 20 : 42;
+    const bottomPad = isMobileLandscape ? 10 : 14;
+    const availW = Math.max(
+      180,
+      this.boardW - this.solvedPanelReserve - rightControlsW - 24
+    );
+    const availH = Math.max(
+      180,
+      this.boardH - this.solvedPanelBottomReserve - topPad - bottomPad
+    );
     const baseW = Math.max(64, this.puzzle.width || 480);
     const baseH = Math.max(64, this.puzzle.height || 360);
 
     const cellBase = Math.max(baseW / this.cols, baseH / this.rows);
-    const spawnFactor = 1.32;
-    const controlsAndGaps = this.controlsH + 22;
+    const spawnFactor = isMobileLandscape ? 1.24 : 1.32;
+    const controlsAndGaps = isMobileLandscape ? 10 : this.controlsH + 22;
 
     const scaleX = availW / baseW;
-    const scaleY = Math.max(0.15, availH - controlsAndGaps) / (baseH + cellBase * spawnFactor);
-    const scale = Math.min(scaleX, scaleY) * 0.94;
+    const scaleY =
+      Math.max(0.15, availH - controlsAndGaps) / (baseH + cellBase * spawnFactor);
+    const scale = Math.min(scaleX, scaleY) * (isMobileLandscape ? 0.96 : 0.94);
 
     const prevPuzzleW = this.puzzleW;
     const prevPuzzleH = this.puzzleH;
 
     this.puzzleW = Math.max(120, Math.round(baseW * scale));
-    this.puzzleH = Math.max(120, Math.round(baseH * scale));
+    this.puzzleH = Math.max(100, Math.round(baseH * scale));
     this.cellW = this.puzzleW / this.cols;
     this.cellH = this.puzzleH / this.rows;
 
@@ -905,11 +922,24 @@ export class BlocksGifJigsaw {
     const totalStackH = spawnH + controlsAndGaps + this.puzzleH;
     const topStart = topPad + Math.max(0, Math.round((availH - totalStackH) / 2));
 
-    const centerX = Math.round((this.boardW - this.solvedPanelReserve) / 2);
+    const centerX = Math.round(
+      (this.boardW - this.solvedPanelReserve - rightControlsW) / 2
+    );
     this.gridX = Math.round(centerX - this.puzzleW / 2);
     this.spawnCenterY = Math.round(topStart + spawnH * 0.5);
-    this.gridY = Math.round(topStart + spawnH + 10);
-    this.controlsCenterY = Math.round(this.gridY + this.puzzleH + 12 + this.controlsH / 2);
+    this.gridY = Math.round(topStart + spawnH + (isMobileLandscape ? 8 : 10));
+
+    let controlsCenterX = centerX;
+    if (isMobileLandscape) {
+      this.controlsCenterY = Math.round(this.boardH / 2);
+      controlsCenterX = Math.round(
+        this.boardW - this.solvedPanelReserve - rightControlsW / 2 - 4
+      );
+    } else {
+      this.controlsCenterY = Math.round(
+        this.gridY + this.puzzleH + 12 + this.controlsH / 2
+      );
+    }
 
     if (
       this.pieceDefs.length === 0 ||
@@ -949,7 +979,11 @@ export class BlocksGifJigsaw {
       }));
     }
 
-    this.callbacks.onLayoutChange?.(this.controlsCenterY, centerX);
+    this.callbacks.onLayoutChange?.(
+      this.controlsCenterY,
+      controlsCenterX,
+      isMobileLandscape
+    );
   }
 
   private handleResize(): void {

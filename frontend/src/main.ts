@@ -934,10 +934,11 @@ function renderGameScreen(
       startSolved: alreadySolved,
       waitForStart: !alreadySolved,
       onReady: handleReady,
-      onLayoutChange: (controlsCenterY, controlsCenterX) => {
+      onLayoutChange: (controlsCenterY, controlsCenterX, isSideControls) => {
         if (blocksControlsEl) {
           blocksControlsEl.style.top = `${controlsCenterY}px`;
           blocksControlsEl.style.left = `${controlsCenterX}px`;
+          blocksControlsEl.classList.toggle('is-side-controls', isSideControls);
         }
       },
       onActiveColumnChange: (col, cols) => {

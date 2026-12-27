@@ -1139,6 +1139,18 @@ input {
   }
 }
 
+.blocks-controls.is-side-controls {
+  gap: 6px;
+  padding: 5px 8px;
+}
+
+.blocks-controls.is-side-controls .blocks-ctrl-btn {
+  min-width: 44px;
+  height: 42px;
+  padding: 0 10px;
+  font-size: 17px;
+}
+
 .app-version {
   position: fixed;
   right: 8px;
