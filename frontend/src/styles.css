@@ -1104,15 +1104,33 @@ input {
   justify-content: center;
 }
 
+.custom-gif-media-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: min(44vh, 300px);
+}
+
 .custom-gif-preview img,
 .custom-gif-preview video,
-.custom-gif-preview canvas {
+.custom-gif-preview canvas:not(.custom-gif-cut-overlay) {
   max-width: 100%;
   max-height: min(44vh, 300px);
   width: auto;
   height: auto;
   object-fit: contain;
   display: block;
+}
+
+.custom-gif-cut-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
 }
 
 .custom-gif-pieces {
@@ -1196,9 +1214,10 @@ input {
   min-height: 92px;
 }
 
+.custom-gif-preview.is-compact .custom-gif-media-wrap,
 .custom-gif-preview.is-compact img,
 .custom-gif-preview.is-compact video,
-.custom-gif-preview.is-compact canvas {
+.custom-gif-preview.is-compact canvas:not(.custom-gif-cut-overlay) {
   max-height: 140px;
 }
 

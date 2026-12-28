@@ -16,7 +16,9 @@ import {
 import { BlocksGifJigsaw } from './blocks';
 import { createDemoAnimator } from './demoGifs';
 import { initDiscord } from './discord';
+import { generateOrganicPuzzle } from './geometry';
 import { ClassicGifJigsaw } from './jigsaw';
+import { createRng } from './rng';
 import type {
   ChannelChallengeItem,
   GameMode,
@@ -1501,45 +1503,146 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
     resolvedGif.height || 315
   );
 
-  // Capture intrinsic GIF/video dimensions once loaded so portrait/landscape grid aspect is exact
-  if (mediaEl instanceof HTMLImageElement) {
-    mediaEl.loading = 'eager';
-    mediaEl.addEventListener('load', () => {
-      if (mediaEl.naturalWidth > 0 && mediaEl.naturalHeight > 0) {
-        resolvedGif.width = mediaEl.naturalWidth;
-        resolvedGif.height = mediaEl.naturalHeight;
+  const mediaWrap = document.createElement('div');
+  mediaWrap.className = 'custom-gif-media-wrap';
+  const overlayCanvas = document.createElement('canvas');
+  overlayCanvas.className = 'custom-gif-cut-overlay';
+
+  let activeMediaEl: HTMLElement = mediaEl;
+
+  const drawModeCutPreview = () => {
+    if (allModesTaken) {
+      overlayCanvas.style.display = 'none';
+      return;
+    }
+    const w = activeMediaEl.clientWidth;
+    const h = activeMediaEl.clientHeight;
+    if (w <= 0 || h <= 0) return;
+
+    overlayCanvas.style.display = 'block';
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    overlayCanvas.width = Math.round(w * dpr);
+    overlayCanvas.height = Math.round(h * dpr);
+
+    const ctx = overlayCanvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const isLandscape = (resolvedGif.width || w) >= (resolvedGif.height || h);
+    const isBlocks = selectedGameMode === 'blocks';
+    const is48 = !isBlocks && selectedPieceCount === 48;
+    const cols = isLandscape ? (is48 ? 8 : 6) : is48 ? 6 : 4;
+    const rows = isLandscape ? (is48 ? 6 : 4) : is48 ? 8 : 6;
+
+    let seed = 1337;
+    const seedKey = resolvedGif.id || 'preview';
+    for (let i = 0; i < seedKey.length; i++) {
+      seed = (seed * 31 + seedKey.charCodeAt(i)) >>> 0;
+    }
+    const geom = generateOrganicPuzzle(w, h, cols, rows, createRng(seed));
+
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    if (isBlocks) {
+      const solvedIds = new Set<number>();
+      for (const p of geom.pieces) {
+        if (p.row >= rows - 2) {
+          solvedIds.add(p.id);
+        } else if (p.row === rows - 3 && (p.col === 1 || p.col === 2)) {
+          solvedIds.add(p.id);
+        }
       }
-    });
+
+      // Half-transparent veil over the whole background image, punched out for solved pieces
+      ctx.fillStyle = 'rgba(17, 18, 20, 0.56)';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = '#000';
+      for (const p of geom.pieces) {
+        if (solvedIds.has(p.id)) {
+          ctx.fill(p.path);
+        }
+      }
+      ctx.restore();
+
+      for (const p of geom.pieces) {
+        if (!solvedIds.has(p.id)) continue;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+        ctx.lineWidth = 2.2;
+        ctx.stroke(p.path);
+        ctx.strokeStyle = 'rgba(121, 242, 226, 0.9)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke(p.path);
+      }
+    } else {
+      for (const p of geom.pieces) {
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.lineWidth = 2.2;
+        ctx.stroke(p.path);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke(p.path);
+      }
+    }
+  };
+
+  let cutObserver: ResizeObserver | null =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+          drawModeCutPreview();
+        })
+      : null;
+
+  const bindMediaElement = (el: HTMLElement) => {
+    activeMediaEl = el;
+    cutObserver?.observe(el);
+    if (el instanceof HTMLImageElement) {
+      el.loading = 'eager';
+      el.addEventListener('load', () => {
+        if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+          resolvedGif.width = el.naturalWidth;
+          resolvedGif.height = el.naturalHeight;
+        }
+        drawModeCutPreview();
+      });
+    } else if (el instanceof HTMLVideoElement) {
+      el.preload = 'auto';
+      el.addEventListener('loadedmetadata', () => {
+        if (el.videoWidth > 0 && el.videoHeight > 0) {
+          resolvedGif.width = el.videoWidth;
+          resolvedGif.height = el.videoHeight;
+        }
+        drawModeCutPreview();
+      });
+    }
+  };
+
+  bindMediaElement(mediaEl);
+
+  if (mediaEl instanceof HTMLImageElement) {
     mediaEl.addEventListener(
       'error',
       () => {
         if (resolvedGif.mediaUrl && resolvedGif.mediaUrl !== previewSrc) {
-          previewBox.innerHTML = '';
           const fallbackEl = createThumbElement(resolvedGif.mediaUrl, demoUpdaters);
-          if (fallbackEl instanceof HTMLVideoElement) {
-            fallbackEl.addEventListener('loadedmetadata', () => {
-              if (fallbackEl.videoWidth > 0 && fallbackEl.videoHeight > 0) {
-                resolvedGif.width = fallbackEl.videoWidth;
-                resolvedGif.height = fallbackEl.videoHeight;
-              }
-            });
-          }
-          previewBox.appendChild(fallbackEl);
+          cutObserver?.unobserve(mediaEl);
+          mediaWrap.replaceChild(fallbackEl, mediaEl);
+          bindMediaElement(fallbackEl);
+          requestAnimationFrame(drawModeCutPreview);
         }
       },
       { once: true }
     );
-  } else if (mediaEl instanceof HTMLVideoElement) {
-    mediaEl.preload = 'auto';
-    mediaEl.addEventListener('loadedmetadata', () => {
-      if (mediaEl.videoWidth > 0 && mediaEl.videoHeight > 0) {
-        resolvedGif.width = mediaEl.videoWidth;
-        resolvedGif.height = mediaEl.videoHeight;
-      }
-    });
   }
 
-  previewBox.appendChild(mediaEl);
+  mediaWrap.appendChild(mediaEl);
+  mediaWrap.appendChild(overlayCanvas);
+  previewBox.appendChild(mediaWrap);
+  requestAnimationFrame(drawModeCutPreview);
 
   if (demoUpdaters.length > 0) {
     const animateDemos = () => {
@@ -1581,10 +1684,13 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
       for (const b of pieceBtns) {
         b.classList.toggle('btn-active', b === btn);
       }
+      drawModeCutPreview();
     });
   }
 
   const exitToMenu = () => {
+    cutObserver?.disconnect();
+    cutObserver = null;
     void renderPickerScreen();
   };
   document.getElementById('customBackBtn')!.addEventListener('click', exitToMenu);
