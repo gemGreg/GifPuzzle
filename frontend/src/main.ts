@@ -541,12 +541,26 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     void loadGifs(currentQuery, true);
   });
 
+  const gifGridWrap = document.querySelector<HTMLElement>('.gif-grid-wrap');
+  let hasAutoScrolledForSearch = Boolean(initialQuery.trim());
+  const scrollToGifResults = () => {
+    if (!gifGridWrap) return;
+    const wrapRect = gifGridWrap.getBoundingClientRect();
+    const headRect = gifSectionHeading.getBoundingClientRect();
+    const targetTop = gifGridWrap.scrollTop + (headRect.top - wrapRect.top) - 12;
+    gifGridWrap.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior: 'smooth',
+    });
+  };
+
   searchInput.addEventListener('input', () => {
     if (searchDebounceTimer !== null) {
       window.clearTimeout(searchDebounceTimer);
     }
     const query = searchInput.value;
     if (!query.trim()) {
+      hasAutoScrolledForSearch = false;
       searchDebounceTimer = null;
       latestSearchId += 1;
       if (searchAbortController) {
@@ -564,6 +578,10 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
       gifSectionHeading.textContent = '🎬 Start a New Puzzle';
       return;
     }
+    if (!hasAutoScrolledForSearch) {
+      hasAutoScrolledForSearch = true;
+      scrollToGifResults();
+    }
     searchDebounceTimer = window.setTimeout(() => {
       searchDebounceTimer = null;
       void loadGifs(query);
@@ -578,6 +596,10 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     }
     const query = searchInput.value;
     if (!query.trim()) return;
+    if (!hasAutoScrolledForSearch) {
+      hasAutoScrolledForSearch = true;
+      scrollToGifResults();
+    }
     void loadGifs(query);
   });
 
@@ -587,6 +609,8 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
       searchDebounceTimer = null;
     }
     searchInput.value = '';
+    hasAutoScrolledForSearch = false;
+    scrollToGifResults();
     void loadGifs('');
   });
 
