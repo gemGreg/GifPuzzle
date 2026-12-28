@@ -1571,20 +1571,20 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
 
       for (const p of geom.pieces) {
         if (!solvedIds.has(p.id)) continue;
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
-        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.lineWidth = 1.8;
         ctx.stroke(p.path);
-        ctx.strokeStyle = 'rgba(121, 242, 226, 0.9)';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = 'rgba(121, 242, 226, 0.52)';
+        ctx.lineWidth = 1.0;
         ctx.stroke(p.path);
       }
     } else {
       for (const p of geom.pieces) {
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
-        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.24)';
+        ctx.lineWidth = 1.8;
         ctx.stroke(p.path);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
-        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.46)';
+        ctx.lineWidth = 1.0;
         ctx.stroke(p.path);
       }
     }
