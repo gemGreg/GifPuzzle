@@ -1562,7 +1562,7 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
         count++;
       }
       if (count === 0) return false;
-      return lumSum / count >= 135;
+      return lumSum / count >= 112;
     } catch {
       return false;
     }
@@ -1601,7 +1601,7 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
     const geom = generateOrganicPuzzle(w, h, cols, rows, createRng(seed));
 
     const useBlack = shouldUseBlackOutline(activeMediaEl);
-    const outlineStroke = useBlack ? 'rgba(0, 0, 0, 0.12)' : 'rgba(255, 255, 255, 0.14)';
+    const outlineStroke = useBlack ? 'rgba(0, 0, 0, 0.32)' : 'rgba(255, 255, 255, 0.35)';
 
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -1631,14 +1631,14 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
       ctx.restore();
 
       ctx.strokeStyle = outlineStroke;
-      ctx.lineWidth = 0.85;
+      ctx.lineWidth = 1.1;
       for (const p of geom.pieces) {
         if (!solvedIds.has(p.id)) continue;
         ctx.stroke(p.path);
       }
     } else {
       ctx.strokeStyle = outlineStroke;
-      ctx.lineWidth = 0.85;
+      ctx.lineWidth = 1.1;
       for (const p of geom.pieces) {
         ctx.stroke(p.path);
       }
