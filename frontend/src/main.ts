@@ -479,6 +479,20 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
 
   const loadMoreWrap = document.getElementById('loadMoreWrap')!;
   const loadMoreBtn = document.getElementById('loadMoreBtn') as HTMLButtonElement;
+  const gifGridWrap = document.querySelector<HTMLElement>('.gif-grid-wrap');
+  let hasAutoScrolledForSearch = Boolean(initialQuery.trim());
+  let pendingScrollToResults = false;
+
+  const scrollToGifResults = () => {
+    if (!gifGridWrap) return;
+    const wrapRect = gifGridWrap.getBoundingClientRect();
+    const headRect = gifSectionHeading.getBoundingClientRect();
+    const targetTop = gifGridWrap.scrollTop + (headRect.top - wrapRect.top) - 12;
+    gifGridWrap.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior: 'smooth',
+    });
+  };
 
   const loadGifs = async (query: string, append = false) => {
     const requestId = ++latestSearchId;
@@ -534,25 +548,17 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     loadMoreBtn.disabled = false;
     loadMoreBtn.textContent = 'Load More GIFs';
     loadMoreWrap.style.display = res.hasNext ? 'block' : 'none';
+
+    if (!append && pendingScrollToResults) {
+      pendingScrollToResults = false;
+      requestAnimationFrame(scrollToGifResults);
+    }
   };
 
   loadMoreBtn.addEventListener('click', () => {
     currentPage += 1;
     void loadGifs(currentQuery, true);
   });
-
-  const gifGridWrap = document.querySelector<HTMLElement>('.gif-grid-wrap');
-  let hasAutoScrolledForSearch = Boolean(initialQuery.trim());
-  const scrollToGifResults = () => {
-    if (!gifGridWrap) return;
-    const wrapRect = gifGridWrap.getBoundingClientRect();
-    const headRect = gifSectionHeading.getBoundingClientRect();
-    const targetTop = gifGridWrap.scrollTop + (headRect.top - wrapRect.top) - 12;
-    gifGridWrap.scrollTo({
-      top: Math.max(0, targetTop),
-      behavior: 'smooth',
-    });
-  };
 
   searchInput.addEventListener('input', () => {
     if (searchDebounceTimer !== null) {
@@ -561,6 +567,7 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     const query = searchInput.value;
     if (!query.trim()) {
       hasAutoScrolledForSearch = false;
+      pendingScrollToResults = false;
       searchDebounceTimer = null;
       latestSearchId += 1;
       if (searchAbortController) {
@@ -580,6 +587,7 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     }
     if (!hasAutoScrolledForSearch) {
       hasAutoScrolledForSearch = true;
+      pendingScrollToResults = true;
       scrollToGifResults();
     }
     searchDebounceTimer = window.setTimeout(() => {
@@ -598,6 +606,7 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     if (!query.trim()) return;
     if (!hasAutoScrolledForSearch) {
       hasAutoScrolledForSearch = true;
+      pendingScrollToResults = true;
       scrollToGifResults();
     }
     void loadGifs(query);
@@ -610,6 +619,7 @@ async function renderPickerScreen(initialQuery = ''): Promise<void> {
     }
     searchInput.value = '';
     hasAutoScrolledForSearch = false;
+    pendingScrollToResults = true;
     scrollToGifResults();
     void loadGifs('');
   });
