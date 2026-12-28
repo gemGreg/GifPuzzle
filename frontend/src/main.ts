@@ -1510,6 +1510,40 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
 
   let activeMediaEl: HTMLElement = mediaEl;
 
+  const shouldUseBlackOutline = (el: HTMLElement): boolean => {
+    try {
+      let ready = false;
+      if (el instanceof HTMLImageElement) {
+        ready = el.complete && el.naturalWidth > 0;
+      } else if (el instanceof HTMLVideoElement) {
+        ready = el.readyState >= 2 && el.videoWidth > 0;
+      } else if (el instanceof HTMLCanvasElement) {
+        ready = el.width > 0 && el.height > 0;
+      }
+      if (!ready) return false;
+
+      const sample = document.createElement('canvas');
+      sample.width = 16;
+      sample.height = 16;
+      const sctx = sample.getContext('2d', { willReadFrequently: true });
+      if (!sctx) return false;
+      sctx.drawImage(el as CanvasImageSource, 0, 0, 16, 16);
+      const data = sctx.getImageData(0, 0, 16, 16).data;
+      let lumSum = 0;
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const a = data[i + 3];
+        if (a < 16) continue;
+        lumSum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        count++;
+      }
+      if (count === 0) return false;
+      return lumSum / count >= 135;
+    } catch {
+      return false;
+    }
+  };
+
   const drawModeCutPreview = () => {
     if (allModesTaken) {
       overlayCanvas.style.display = 'none';
@@ -1542,6 +1576,9 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
     }
     const geom = generateOrganicPuzzle(w, h, cols, rows, createRng(seed));
 
+    const useBlack = shouldUseBlackOutline(activeMediaEl);
+    const outlineStroke = useBlack ? 'rgba(0, 0, 0, 0.12)' : 'rgba(255, 255, 255, 0.14)';
+
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
@@ -1569,22 +1606,16 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
       }
       ctx.restore();
 
+      ctx.strokeStyle = outlineStroke;
+      ctx.lineWidth = 0.85;
       for (const p of geom.pieces) {
         if (!solvedIds.has(p.id)) continue;
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
-        ctx.lineWidth = 1.8;
-        ctx.stroke(p.path);
-        ctx.strokeStyle = 'rgba(121, 242, 226, 0.52)';
-        ctx.lineWidth = 1.0;
         ctx.stroke(p.path);
       }
     } else {
+      ctx.strokeStyle = outlineStroke;
+      ctx.lineWidth = 0.85;
       for (const p of geom.pieces) {
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.24)';
-        ctx.lineWidth = 1.8;
-        ctx.stroke(p.path);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.46)';
-        ctx.lineWidth = 1.0;
         ctx.stroke(p.path);
       }
     }
@@ -1616,6 +1647,9 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
           resolvedGif.width = el.videoWidth;
           resolvedGif.height = el.videoHeight;
         }
+        drawModeCutPreview();
+      });
+      el.addEventListener('loadeddata', () => {
         drawModeCutPreview();
       });
     }
