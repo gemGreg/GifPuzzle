@@ -1681,6 +1681,36 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
         })
       : null;
 
+  let didFixMatchingThumbs = false;
+  const fixMatchingVideoThumbnails = () => {
+    if (didFixMatchingThumbs || matchingChallenges.length === 0) return;
+    const w = resolvedGif.width || 0;
+    const h = resolvedGif.height || 0;
+    if (w <= 0 || h <= 0) return;
+    const needsFix = matchingChallenges.filter(
+      (ch) => !ch.thumbUrl?.endsWith('/thumb.png') && (h > w * 1.1 || isVideoThumbUrl(ch.thumbUrl))
+    );
+    if (needsFix.length === 0) {
+      didFixMatchingThumbs = true;
+      return;
+    }
+    const thumbPngBase64 = renderCustomThumbPng(
+      activeMediaEl as CanvasImageSource,
+      w,
+      h,
+      needsFix[0].thumbUrl
+    );
+    if (!thumbPngBase64) return;
+    didFixMatchingThumbs = true;
+    for (const ch of needsFix) {
+      void fixPuzzleThumbnail(ch.id, thumbPngBase64, w, h).then((res) => {
+        if (res.thumbUrl) {
+          ch.thumbUrl = res.thumbUrl;
+        }
+      });
+    }
+  };
+
   const bindMediaElement = (el: HTMLElement) => {
     activeMediaEl = el;
     cutObserver?.observe(el);
@@ -1692,6 +1722,7 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
           resolvedGif.height = el.naturalHeight;
         }
         drawModeCutPreview();
+        fixMatchingVideoThumbnails();
       });
     } else if (el instanceof HTMLVideoElement) {
       el.preload = 'auto';
@@ -1704,6 +1735,7 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
       });
       el.addEventListener('loadeddata', () => {
         drawModeCutPreview();
+        fixMatchingVideoThumbnails();
       });
     }
   };
