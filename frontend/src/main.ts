@@ -28,28 +28,45 @@ import type {
   UserInfo,
 } from './types';
 
-function renderVerticalPaddedThumbPng(
+function isVideoThumbUrl(url?: string | null): boolean {
+  if (!url) return false;
+  const clean = url.split('?')[0].toLowerCase();
+  return clean.endsWith('.mp4') || clean.endsWith('.webm');
+}
+
+function renderCustomThumbPng(
   source: CanvasImageSource | null,
   width: number,
-  height: number
+  height: number,
+  currentThumbUrl?: string | null
 ): string | undefined {
-  if (!source || height <= width * 1.1 || width <= 0 || height <= 0) {
+  const isVertical = height > width * 1.1;
+  const isVideo = isVideoThumbUrl(currentThumbUrl);
+  if (!source || (!isVertical && !isVideo) || width <= 0 || height <= 0) {
     return undefined;
   }
   try {
-    const size = 160;
+    const maxSize = 160;
+    const scale = Math.min(maxSize / width, maxSize / height);
+    const drawW = Math.max(1, Math.round(width * scale));
+    const drawH = Math.max(1, Math.round(height * scale));
     const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return undefined;
-    const scale = Math.min(size / width, size / height);
-    const drawW = width * scale;
-    const drawH = height * scale;
-    const dx = (size - drawW) / 2;
-    const dy = (size - drawH) / 2;
-    ctx.clearRect(0, 0, size, size);
-    ctx.drawImage(source, dx, dy, drawW, drawH);
+    if (isVertical) {
+      canvas.width = maxSize;
+      canvas.height = maxSize;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return undefined;
+      const dx = (maxSize - drawW) / 2;
+      const dy = (maxSize - drawH) / 2;
+      ctx.clearRect(0, 0, maxSize, maxSize);
+      ctx.drawImage(source, dx, dy, drawW, drawH);
+    } else {
+      canvas.width = drawW;
+      canvas.height = drawH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return undefined;
+      ctx.drawImage(source, 0, 0, drawW, drawH);
+    }
     return canvas.toDataURL('image/png');
   } catch {
     return undefined;
@@ -987,13 +1004,14 @@ function renderGameScreen(
     if (
       puzzle.isPublished &&
       !puzzle.isClosed &&
-      puzzle.height > puzzle.width * 1.1 &&
-      !puzzle.thumbUrl?.endsWith('/thumb.png')
+      !puzzle.thumbUrl?.endsWith('/thumb.png') &&
+      (puzzle.height > puzzle.width * 1.1 || isVideoThumbUrl(puzzle.thumbUrl))
     ) {
-      const thumbPngBase64 = renderVerticalPaddedThumbPng(
+      const thumbPngBase64 = renderCustomThumbPng(
         activeEngine?.getCurrentMediaSource() ?? null,
         puzzle.width,
-        puzzle.height
+        puzzle.height,
+        puzzle.thumbUrl
       );
       if (thumbPngBase64) {
         void fixPuzzleThumbnail(puzzle.id, thumbPngBase64, puzzle.width, puzzle.height).then(
@@ -1272,10 +1290,11 @@ function showVictoryPanel(
       victoryShareBtn.disabled = true;
       victoryShareBtn.textContent = 'Opening challenge...';
 
-      const thumbPngBase64 = renderVerticalPaddedThumbPng(
+      const thumbPngBase64 = renderCustomThumbPng(
         activeEngine?.getCurrentMediaSource() ?? null,
         payload.puzzle.width,
-        payload.puzzle.height
+        payload.puzzle.height,
+        payload.puzzle.thumbUrl
       );
 
       const pub = await publishPuzzle(payload.puzzle.id, thumbPngBase64);

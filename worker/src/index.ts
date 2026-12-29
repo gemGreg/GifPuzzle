@@ -2465,14 +2465,21 @@ async function handleFixPuzzleThumb(
 
   const customThumbUrl = `${new URL(request.url).origin}/api/puzzles/${encodeURIComponent(puzzleId)}/thumb.png`;
 
+  const isVideoThumb = (url?: string | null): boolean => {
+    if (!url) return false;
+    const clean = url.split('?')[0].toLowerCase();
+    return clean.endsWith('.mp4') || clean.endsWith('.webm');
+  };
+
   if (!env.DB) {
     const puzzle = memoryPuzzles.get(puzzleId);
     if (!puzzle) return jsonResponse({ error: 'Puzzle not found.' }, 404);
-    if (hasValidDims && bodyH > bodyW * 1.1) {
+    const needsVideoFallback = isVideoThumb(puzzle.thumbUrl);
+    if (hasValidDims && (bodyH > bodyW * 1.1 || needsVideoFallback)) {
       puzzle.width = Math.round(bodyW);
       puzzle.height = Math.round(bodyH);
     }
-    if (puzzle.height <= puzzle.width * 1.1) {
+    if (puzzle.height <= puzzle.width * 1.1 && !needsVideoFallback) {
       return jsonResponse({ updated: false, reason: 'not_vertical' });
     }
     if (puzzle.thumbUrl.endsWith('/thumb.png')) {
@@ -2509,11 +2516,12 @@ async function handleFixPuzzleThumb(
   if (!puzzle) {
     return jsonResponse({ error: 'Puzzle not found.' }, 404);
   }
-  if (hasValidDims && bodyH > bodyW * 1.1) {
+  const needsVideoFallback = isVideoThumb(puzzle.thumbUrl);
+  if (hasValidDims && (bodyH > bodyW * 1.1 || needsVideoFallback)) {
     puzzle.width = Math.round(bodyW);
     puzzle.height = Math.round(bodyH);
   }
-  if (puzzle.height <= puzzle.width * 1.1) {
+  if (puzzle.height <= puzzle.width * 1.1 && !needsVideoFallback) {
     return jsonResponse({ updated: false, reason: 'not_vertical' });
   }
   if (puzzle.thumbUrl.endsWith('/thumb.png')) {
