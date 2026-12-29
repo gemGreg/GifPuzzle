@@ -1716,27 +1716,39 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
     cutObserver?.observe(el);
     if (el instanceof HTMLImageElement) {
       el.loading = 'eager';
-      el.addEventListener('load', () => {
+      const onImgReady = () => {
         if (el.naturalWidth > 0 && el.naturalHeight > 0) {
           resolvedGif.width = el.naturalWidth;
           resolvedGif.height = el.naturalHeight;
         }
         drawModeCutPreview();
         fixMatchingVideoThumbnails();
-      });
+      };
+      el.addEventListener('load', onImgReady);
+      if (el.complete && el.naturalWidth > 0) {
+        onImgReady();
+      }
     } else if (el instanceof HTMLVideoElement) {
       el.preload = 'auto';
-      el.addEventListener('loadedmetadata', () => {
+      const onMeta = () => {
         if (el.videoWidth > 0 && el.videoHeight > 0) {
           resolvedGif.width = el.videoWidth;
           resolvedGif.height = el.videoHeight;
         }
         drawModeCutPreview();
-      });
-      el.addEventListener('loadeddata', () => {
+      };
+      const onData = () => {
         drawModeCutPreview();
         fixMatchingVideoThumbnails();
-      });
+      };
+      el.addEventListener('loadedmetadata', onMeta);
+      el.addEventListener('loadeddata', onData);
+      if (el.readyState >= 1) onMeta();
+      if (el.readyState >= 2) {
+        onData();
+      } else {
+        void el.play().catch(() => {});
+      }
     }
   };
 
