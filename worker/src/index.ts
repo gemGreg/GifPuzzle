@@ -1845,6 +1845,32 @@ function getDiscordSnowflakeTimestampMs(snowflakeId: string): number | null {
   }
 }
 
+async function getPuzzleThumbBytes(env: Env, puzzleId: string): Promise<Uint8Array | null> {
+  let thumbBase64: string | null = null;
+  if (!env.DB) {
+    thumbBase64 = memoryThumbData.get(puzzleId) ?? null;
+  } else {
+    await ensureDbSchema(env.DB);
+    const row = (await env.DB.prepare(
+      'SELECT thumb_data AS thumbData FROM puzzles WHERE id = ?'
+    )
+      .bind(puzzleId)
+      .first()) as { thumbData?: string | null } | null;
+    thumbBase64 = row?.thumbData ?? null;
+  }
+  if (!thumbBase64) return null;
+  try {
+    const binary = atob(thumbBase64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes.byteLength > 0 ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
 async function syncDiscordChannelScoreboard(
   env: Env,
   puzzle: StoredPuzzle,
@@ -1911,10 +1937,18 @@ async function syncDiscordChannelScoreboard(
     timestamp: new Date().toISOString(),
   };
 
-  // Show the actual GIF/image thumbnail inside the Discord embed when available
+  // Prefer attaching stored PNG thumbnail bytes directly as attachment://thumb.png so Discord
+  // never fails or stalls trying to crawl external video/proxy/Worker URLs
+  const thumbBytes = await getPuzzleThumbBytes(env, puzzle.id);
   const thumb = puzzle.thumbUrl || '';
   const thumbPath = thumb.split('?')[0].toLowerCase();
-  if (thumb.startsWith('https://') && !thumbPath.endsWith('.mp4') && !thumbPath.endsWith('.webm')) {
+  if (thumbBytes && thumbBytes.byteLength > 0) {
+    embed.thumbnail = { url: 'attachment://thumb.png' };
+  } else if (
+    thumb.startsWith('https://') &&
+    !thumbPath.endsWith('.mp4') &&
+    !thumbPath.endsWith('.webm')
+  ) {
     embed.thumbnail = { url: thumb };
   }
 
@@ -1936,17 +1970,51 @@ async function syncDiscordChannelScoreboard(
       ];
 
   // SUPPRESS_NOTIFICATIONS (4096 = @silent) is set on POST creation; omitted on PATCH edits
-  const editBody = JSON.stringify({
+  const editPayload: Record<string, unknown> = {
     embeds: [embed],
     components,
     allowed_mentions: { parse: [] },
-  });
-  const createBody = JSON.stringify({
+  };
+  const createPayload: Record<string, unknown> = {
     embeds: [embed],
     components,
     flags: SILENT_MESSAGE_FLAG,
     allowed_mentions: { parse: [] },
-  });
+  };
+
+  const buildDiscordRequestInit = (
+    method: 'POST' | 'PATCH',
+    payloadObj: Record<string, unknown>,
+    authHeader?: string
+  ): RequestInit => {
+    if (thumbBytes && thumbBytes.byteLength > 0) {
+      const fd = new FormData();
+      fd.append(
+        'payload_json',
+        JSON.stringify({
+          ...payloadObj,
+          attachments: [{ id: 0, filename: 'thumb.png' }],
+        })
+      );
+      fd.append(
+        'files[0]',
+        new Blob([thumbBytes.buffer as ArrayBuffer], { type: 'image/png' }),
+        'thumb.png'
+      );
+      return {
+        method,
+        headers: authHeader ? { Authorization: authHeader } : undefined,
+        body: fd,
+      };
+    }
+    return {
+      method,
+      headers: authHeader
+        ? { Authorization: authHeader, 'Content-Type': 'application/json' }
+        : { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payloadObj),
+    };
+  };
 
   const rememberBotStatus = (hasBot: boolean) => {
     if (!hasValidChannelId) return;
@@ -1990,15 +2058,16 @@ async function syncDiscordChannelScoreboard(
           }
         }
 
-        const botHeaders = {
-          Authorization: `Bot ${botToken}`,
+        const botAuth = `Bot ${botToken}`;
+        const botJsonHeaders = {
+          Authorization: botAuth,
           'Content-Type': 'application/json',
         };
 
         if (!shouldRepost) {
           const patchRes = await fetch(
             `https://discord.com/api/v10/channels/${channelId}/messages/${puzzle.chatMessageId}`,
-            { method: 'PATCH', headers: botHeaders, body: editBody }
+            buildDiscordRequestInit('PATCH', editPayload, botAuth)
           );
           if (patchRes.ok) {
             rememberBotStatus(true);
@@ -2011,7 +2080,7 @@ async function syncDiscordChannelScoreboard(
             if (errJson?.code === 10008 && !ended) {
               const repostRes = await fetch(
                 `https://discord.com/api/v10/channels/${channelId}/messages`,
-                { method: 'POST', headers: botHeaders, body: createBody }
+                buildDiscordRequestInit('POST', createPayload, botAuth)
               );
               if (repostRes.ok) {
                 rememberBotStatus(true);
@@ -2032,12 +2101,12 @@ async function syncDiscordChannelScoreboard(
           // >= 10 newer messages in a bot-enabled channel: disable button on old message & repost @silent at bottom
           fetch(
             `https://discord.com/api/v10/channels/${channelId}/messages/${puzzle.chatMessageId}`,
-            { method: 'PATCH', headers: botHeaders, body: JSON.stringify({ components: [] }) }
+            { method: 'PATCH', headers: botJsonHeaders, body: JSON.stringify({ components: [] }) }
           ).catch(() => {});
 
           const postRes = await fetch(
             `https://discord.com/api/v10/channels/${channelId}/messages`,
-            { method: 'POST', headers: botHeaders, body: createBody }
+            buildDiscordRequestInit('POST', createPayload, botAuth)
           );
           if (postRes.ok) {
             rememberBotStatus(true);
@@ -2083,11 +2152,7 @@ async function syncDiscordChannelScoreboard(
             `https://discord.com/api/v10/webhooks/${encodeURIComponent(
               appId
             )}/${encodeURIComponent(session.interactionToken)}?wait=true`,
-            {
-              method: 'POST',
-              headers: jsonHeaders,
-              body: createBody,
-            }
+            buildDiscordRequestInit('POST', createPayload)
           );
           if (whPost.ok) {
             const posted = (await whPost.json().catch(() => null)) as { id?: string } | null;
@@ -2116,7 +2181,7 @@ async function syncDiscordChannelScoreboard(
             )}/${encodeURIComponent(pw.webhookToken)}/messages/${encodeURIComponent(
               existingMsgId
             )}`,
-            { method: 'PATCH', headers: jsonHeaders, body: editBody }
+            buildDiscordRequestInit('PATCH', editPayload)
           );
           if (whPatch.ok) {
             return { synced: true, viaBot: false };
@@ -2134,7 +2199,7 @@ async function syncDiscordChannelScoreboard(
             )}/${encodeURIComponent(session.interactionToken)}/messages/${encodeURIComponent(
               existingMsgId
             )}`,
-            { method: 'PATCH', headers: jsonHeaders, body: editBody }
+            buildDiscordRequestInit('PATCH', editPayload)
           );
           if (directPatch.ok) {
             await savePuzzleWebhook(
@@ -2151,7 +2216,7 @@ async function syncDiscordChannelScoreboard(
               `https://discord.com/api/v10/webhooks/${encodeURIComponent(
                 appId
               )}/${encodeURIComponent(session.interactionToken)}/messages/@original`,
-              { method: 'PATCH', headers: jsonHeaders, body: editBody }
+              buildDiscordRequestInit('PATCH', editPayload)
             );
             if (origPatch.ok) {
               return { synced: true, viaBot: false };
@@ -2176,14 +2241,7 @@ async function syncDiscordChannelScoreboard(
     try {
       const postRes = await fetch(
         `https://discord.com/api/v10/channels/${channelId}/messages`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bot ${botToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: createBody,
-        }
+        buildDiscordRequestInit('POST', createPayload, `Bot ${botToken}`)
       );
       if (postRes.ok) {
         rememberBotStatus(true);
@@ -2208,11 +2266,7 @@ async function syncDiscordChannelScoreboard(
         `https://discord.com/api/v10/webhooks/${encodeURIComponent(
           appId
         )}/${encodeURIComponent(session.interactionToken)}?wait=true`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: createBody,
-        }
+        buildDiscordRequestInit('POST', createPayload)
       );
       if (whPost.ok) {
         const posted = (await whPost.json().catch(() => null)) as { id?: string } | null;
@@ -2463,27 +2517,17 @@ async function handleFixPuzzleThumb(
   const hasValidDims =
     Number.isFinite(bodyW) && Number.isFinite(bodyH) && bodyW >= 32 && bodyH >= 32;
 
-  const customThumbUrl = `${new URL(request.url).origin}/api/puzzles/${encodeURIComponent(puzzleId)}/thumb.png`;
-
-  const isVideoThumb = (url?: string | null): boolean => {
-    if (!url) return false;
-    const clean = url.split('?')[0].toLowerCase();
-    return clean.endsWith('.mp4') || clean.endsWith('.webm');
-  };
+  const customThumbUrl = `${new URL(request.url).origin}/api/puzzles/${encodeURIComponent(puzzleId)}/thumb.png?att=1`;
 
   if (!env.DB) {
     const puzzle = memoryPuzzles.get(puzzleId);
     if (!puzzle) return jsonResponse({ error: 'Puzzle not found.' }, 404);
-    const needsVideoFallback = isVideoThumb(puzzle.thumbUrl);
-    if (hasValidDims && (bodyH > bodyW * 1.1 || needsVideoFallback)) {
+    if (puzzle.thumbUrl.includes('att=1')) {
+      return jsonResponse({ updated: false, reason: 'already_fixed' });
+    }
+    if (hasValidDims) {
       puzzle.width = Math.round(bodyW);
       puzzle.height = Math.round(bodyH);
-    }
-    if (puzzle.height <= puzzle.width * 1.1 && !needsVideoFallback) {
-      return jsonResponse({ updated: false, reason: 'not_vertical' });
-    }
-    if (puzzle.thumbUrl.endsWith('/thumb.png')) {
-      return jsonResponse({ updated: false, reason: 'already_fixed' });
     }
     memoryThumbData.set(puzzleId, validThumbBase64);
     puzzle.thumbUrl = customThumbUrl;
@@ -2516,16 +2560,12 @@ async function handleFixPuzzleThumb(
   if (!puzzle) {
     return jsonResponse({ error: 'Puzzle not found.' }, 404);
   }
-  const needsVideoFallback = isVideoThumb(puzzle.thumbUrl);
-  if (hasValidDims && (bodyH > bodyW * 1.1 || needsVideoFallback)) {
+  if (puzzle.thumbUrl.includes('att=1')) {
+    return jsonResponse({ updated: false, reason: 'already_fixed' });
+  }
+  if (hasValidDims) {
     puzzle.width = Math.round(bodyW);
     puzzle.height = Math.round(bodyH);
-  }
-  if (puzzle.height <= puzzle.width * 1.1 && !needsVideoFallback) {
-    return jsonResponse({ updated: false, reason: 'not_vertical' });
-  }
-  if (puzzle.thumbUrl.endsWith('/thumb.png')) {
-    return jsonResponse({ updated: false, reason: 'already_fixed' });
   }
 
   await env.DB.prepare(
@@ -2559,7 +2599,7 @@ async function handlePublishPuzzle(
   const body = (await request.json().catch(() => null)) as { thumbPngBase64?: unknown } | null;
   const validThumbBase64 = parseValidPngBase64(body?.thumbPngBase64);
   const customThumbUrl = validThumbBase64
-    ? `${new URL(request.url).origin}/api/puzzles/${encodeURIComponent(puzzleId)}/thumb.png`
+    ? `${new URL(request.url).origin}/api/puzzles/${encodeURIComponent(puzzleId)}/thumb.png?att=1`
     : null;
   const now = Date.now();
   const expiresAt = now + CHALLENGE_DURATION_MS;
@@ -3276,10 +3316,10 @@ async function extractGifFromSingleMessage(
     }
   }
 
-  // 4. Unfurled Discord embeds (Tenor / Giphy / Klipy / Imgur gifv, or direct image/GIF embeds)
+  // 4. Unfurled Discord embeds (Tenor / Giphy / Klipy / Imgur gifv, direct video, or direct image/GIF embeds)
   if (Array.isArray(msg.embeds)) {
     for (const emb of msg.embeds) {
-      if (emb.type === 'gifv') {
+      if (emb.type === 'gifv' || emb.type === 'video') {
         const giphyId =
           extractGiphyId(emb.url) ??
           extractGiphyId(emb.video?.url) ??
@@ -3292,7 +3332,9 @@ async function extractGifFromSingleMessage(
             ? emb.video.url
             : null;
         const proxiedVideo =
-          emb.video?.proxy_url && isSafePublicHttpsUrl(emb.video.proxy_url)
+          emb.video?.proxy_url &&
+          isSafePublicHttpsUrl(emb.video.proxy_url) &&
+          (emb.type === 'gifv' || hasPlayableMediaExt(emb.video.proxy_url))
             ? emb.video.proxy_url
             : null;
         const giphyMp4 = giphyId ? `https://media.giphy.com/media/${giphyId}/giphy.mp4` : null;
@@ -3376,10 +3418,10 @@ async function extractGifFromSingleMessage(
       const candidate = rawMatch.replace(/[.,!?;:\]]+$/, '');
       if (!isSafePublicHttpsUrl(candidate)) continue;
 
-      if (hasImageUrlPath(candidate)) {
+      if (hasImageUrlPath(candidate) || hasPlayableMediaExt(candidate)) {
         return {
           id: `url-${generateShortId(6)}`,
-          title: deriveTitleFromUrl(candidate, 'Linked Image'),
+          title: deriveTitleFromUrl(candidate, 'Linked GIF'),
           mediaUrl: candidate,
           previewUrl: candidate,
           thumbUrl: candidate,

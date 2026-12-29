@@ -215,7 +215,10 @@ export class ClassicGifJigsaw {
   }
 
   public getCurrentMediaSource(): CanvasImageSource | null {
-    return this.getMediaSource();
+    return (
+      this.getMediaSource() ??
+      (this.lastFrameW > 0 && this.lastFrameH > 0 ? this.frameCanvas : this.lastDrawnMedia)
+    );
   }
 
   public setSoundEnabled(enabled: boolean): void {

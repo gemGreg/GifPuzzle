@@ -28,33 +28,66 @@ import type {
   UserInfo,
 } from './types';
 
-function isVideoThumbUrl(url?: string | null): boolean {
+function isReliableAnimatedGifThumb(url?: string | null): boolean {
   if (!url) return false;
-  const clean = url.split('?')[0].toLowerCase();
-  return clean.endsWith('.mp4') || clean.endsWith('.webm');
+  try {
+    const parsed = new URL(url, window.location.origin);
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname.toLowerCase();
+    if (!path.endsWith('.gif')) return false;
+    if (host.includes('images-ext') && host.endsWith('.discordapp.net')) return false;
+    if (host === 'tenor.com' || host.endsWith('.tenor.com')) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function needsCustomThumbPng(
+  width: number,
+  height: number,
+  thumbUrl?: string | null,
+  previewUrl?: string | null,
+  mediaUrl?: string | null
+): boolean {
+  if (height > width * 1.1) return true;
+  if (!isReliableAnimatedGifThumb(thumbUrl)) return true;
+  for (const u of [previewUrl, mediaUrl]) {
+    if (!u) continue;
+    const lower = u.toLowerCase();
+    if (lower.includes('images-ext') && lower.includes('.discordapp.net')) return true;
+  }
+  return false;
 }
 
 function renderCustomThumbPng(
   source: CanvasImageSource | null,
   width: number,
   height: number,
-  currentThumbUrl?: string | null
+  currentThumbUrl?: string | null,
+  previewUrl?: string | null,
+  mediaUrl?: string | null
 ): string | undefined {
-  const isVertical = height > width * 1.1;
-  const isVideo = isVideoThumbUrl(currentThumbUrl);
-  if (!source || (!isVertical && !isVideo) || width <= 0 || height <= 0) {
+  if (
+    !source ||
+    width <= 0 ||
+    height <= 0 ||
+    !needsCustomThumbPng(width, height, currentThumbUrl, previewUrl, mediaUrl)
+  ) {
     return undefined;
   }
   try {
+    const isVertical = height > width * 1.1;
     const maxSize = 160;
     const scale = Math.min(maxSize / width, maxSize / height);
     const drawW = Math.max(1, Math.round(width * scale));
     const drawH = Math.max(1, Math.round(height * scale));
     const canvas = document.createElement('canvas');
+    let ctx: CanvasRenderingContext2D | null = null;
     if (isVertical) {
       canvas.width = maxSize;
       canvas.height = maxSize;
-      const ctx = canvas.getContext('2d');
+      ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return undefined;
       const dx = (maxSize - drawW) / 2;
       const dy = (maxSize - drawH) / 2;
@@ -63,10 +96,24 @@ function renderCustomThumbPng(
     } else {
       canvas.width = drawW;
       canvas.height = drawH;
-      const ctx = canvas.getContext('2d');
+      ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return undefined;
       ctx.drawImage(source, 0, 0, drawW, drawH);
     }
+
+    // Reject empty/unrendered frames (e.g. <video> before first frame is painted)
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let hasVisiblePixel = false;
+    for (let i = 3; i < pixels.length; i += 16) {
+      if (pixels[i] > 16) {
+        hasVisiblePixel = true;
+        break;
+      }
+    }
+    if (!hasVisiblePixel) {
+      return undefined;
+    }
+
     return canvas.toDataURL('image/png');
   } catch {
     return undefined;
@@ -1004,24 +1051,38 @@ function renderGameScreen(
     if (
       puzzle.isPublished &&
       !puzzle.isClosed &&
-      !puzzle.thumbUrl?.endsWith('/thumb.png') &&
-      (puzzle.height > puzzle.width * 1.1 || isVideoThumbUrl(puzzle.thumbUrl))
-    ) {
-      const thumbPngBase64 = renderCustomThumbPng(
-        activeEngine?.getCurrentMediaSource() ?? null,
+      !puzzle.thumbUrl?.includes('att=1') &&
+      needsCustomThumbPng(
         puzzle.width,
         puzzle.height,
-        puzzle.thumbUrl
-      );
-      if (thumbPngBase64) {
-        void fixPuzzleThumbnail(puzzle.id, thumbPngBase64, puzzle.width, puzzle.height).then(
-          (res) => {
-            if (res.thumbUrl) {
-              puzzle.thumbUrl = res.thumbUrl;
-            }
-          }
+        puzzle.thumbUrl,
+        puzzle.previewUrl,
+        puzzle.mediaUrl
+      )
+    ) {
+      const tryUploadThumb = (attempt = 0) => {
+        if (!activeEngine || puzzle.thumbUrl?.includes('att=1')) return;
+        const thumbPngBase64 = renderCustomThumbPng(
+          activeEngine.getCurrentMediaSource(),
+          puzzle.width,
+          puzzle.height,
+          puzzle.thumbUrl,
+          puzzle.previewUrl,
+          puzzle.mediaUrl
         );
-      }
+        if (thumbPngBase64) {
+          void fixPuzzleThumbnail(puzzle.id, thumbPngBase64, puzzle.width, puzzle.height).then(
+            (res) => {
+              if (res.thumbUrl) {
+                puzzle.thumbUrl = res.thumbUrl;
+              }
+            }
+          );
+        } else if (attempt < 3) {
+          window.setTimeout(() => tryUploadThumb(attempt + 1), attempt === 0 ? 250 : 600);
+        }
+      };
+      tryUploadThumb();
     }
     if (!alreadySolved) {
       startCountdown();
@@ -1294,7 +1355,9 @@ function showVictoryPanel(
         activeEngine?.getCurrentMediaSource() ?? null,
         payload.puzzle.width,
         payload.puzzle.height,
-        payload.puzzle.thumbUrl
+        payload.puzzle.thumbUrl,
+        payload.puzzle.previewUrl,
+        payload.puzzle.mediaUrl
       );
 
       const pub = await publishPuzzle(payload.puzzle.id, thumbPngBase64);
@@ -1688,7 +1751,9 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
     const h = resolvedGif.height || 0;
     if (w <= 0 || h <= 0) return;
     const needsFix = matchingChallenges.filter(
-      (ch) => !ch.thumbUrl?.endsWith('/thumb.png') && (h > w * 1.1 || isVideoThumbUrl(ch.thumbUrl))
+      (ch) =>
+        !ch.thumbUrl?.includes('att=1') &&
+        needsCustomThumbPng(w, h, ch.thumbUrl, ch.previewUrl, ch.mediaUrl)
     );
     if (needsFix.length === 0) {
       didFixMatchingThumbs = true;
@@ -1698,7 +1763,9 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
       activeMediaEl as CanvasImageSource,
       w,
       h,
-      needsFix[0].thumbUrl
+      needsFix[0].thumbUrl,
+      needsFix[0].previewUrl,
+      needsFix[0].mediaUrl
     );
     if (!thumbPngBase64) return;
     didFixMatchingThumbs = true;
@@ -1741,14 +1808,21 @@ async function renderCustomGifPreviewScreen(gif: GifItem): Promise<void> {
         drawModeCutPreview();
         fixMatchingVideoThumbnails();
       };
+      const onFrameProgress = () => {
+        if (!didFixMatchingThumbs) {
+          drawModeCutPreview();
+          fixMatchingVideoThumbnails();
+        }
+      };
       el.addEventListener('loadedmetadata', onMeta);
       el.addEventListener('loadeddata', onData);
+      el.addEventListener('canplay', onFrameProgress);
+      el.addEventListener('timeupdate', onFrameProgress);
       if (el.readyState >= 1) onMeta();
       if (el.readyState >= 2) {
         onData();
-      } else {
-        void el.play().catch(() => {});
       }
+      void el.play().catch(() => {});
     }
   };
 
